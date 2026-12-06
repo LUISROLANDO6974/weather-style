@@ -17,7 +17,7 @@
   const I = () => WS.core.insight;
   const now = () => WS.services.images.localIsoSeconds();
 
-  const empty = () => ({ avoid: [], skip_ids: [], likes: [], dislikes: [], focus_occasions: Object.keys(C.OCCASIONS) });
+  const empty = () => ({ avoid: [], skip_ids: [], likes: [], dislikes: [], focus_occasions: Object.keys(C.OCCASIONS), personal_color: null, answer_ratings: [] });
 
   function clean(d) {
     const out = empty();
@@ -26,6 +26,8 @@
     if (Array.isArray(d.skip_ids)) out.skip_ids = d.skip_ids.filter((x) => typeof x === "string");
     if (Array.isArray(d.likes)) out.likes = d.likes.filter((l) => l && l.items);
     if (Array.isArray(d.dislikes)) out.dislikes = d.dislikes.filter((x) => typeof x === "string");
+    if (d.personal_color && WS.core.personalColor && WS.core.personalColor.TYPES[d.personal_color.type]) out.personal_color = d.personal_color;
+    if (Array.isArray(d.answer_ratings)) out.answer_ratings = d.answer_ratings.filter((r) => r && (r.rating === 1 || r.rating === -1)).slice(-200);
     if (Array.isArray(d.focus_occasions)) {
       const f = d.focus_occasions.filter((o) => C.OCCASIONS[o]);
       if (f.length) out.focus_occasions = f;
@@ -50,8 +52,25 @@
     // ---------------------------------------------------------------
     /** 안 입는 옷을 뺀 옷장 */
     usableItems(items = wardrobe().items) { return I().usable(items, this.data); },
-    /** pickComfortOutfit 에 넘길 { bonus, avoidCombos } */
-    pickOptions() { return { bonus: I().likeBonus(this.data.likes), avoidCombos: new Set(this.data.dislikes) }; },
+    /**
+     * pickComfortOutfit 에 넘길 { bonus, avoidCombos }
+     * 코디 고를 때 넘길 옵션: ❤️ 저장 코디 가산점 + 🎨 퍼스널 컬러(얼굴 가까운 옷 색) 가산점 + 👎 조합 빼기
+     * items 를 안 주면 옷장 전체를 씀
+     */
+    pickOptions(items = null) {
+      const bonus = { ...I().likeBonus(this.data.likes) };
+      const pcType = this.personalType();
+      const PC = WS.core.personalColor;
+      const list = items || (WS.services.wardrobe && WS.services.wardrobe.items) || [];
+      if (pcType && PC) {
+        for (const it of list) {
+          if (!PC.FACE_ROLES.includes(it.category)) continue;
+          const f = PC.itemFit(it, pcType);
+          if (f) bonus[it.id] = (bonus[it.id] || 0) + PC.PICK_BONUS * f;
+        }
+      }
+      return { bonus, avoidCombos: new Set(this.data.dislikes) };
+    },
     isSkipped(id) { return this.data.skip_ids.includes(id); },
 
     // ---------------------------------------------------------------
@@ -100,6 +119,21 @@
       await this._save();
     },
     async clearDislikes() { this.data.dislikes = []; await this._save(); },
+
+    // ---------------------------------------------------------------
+    // 🎨 어울리는 색 (사진 결과 한 줄 또는 직접 고름 — 사진은 저장하지 않음)
+    // ---------------------------------------------------------------
+    async setPersonalColor(pc) { this.data.personal_color = pc ? { ...pc, at: now() } : null; await this._save(); },
+    personalType() { return this.data.personal_color ? this.data.personal_color.type : null; },
+
+    // ---------------------------------------------------------------
+    // 👍👎 AI 답변 평가 (품질 시험과 함께 보여 줌)
+    // ---------------------------------------------------------------
+    async rateAnswer(r) {
+      this.data.answer_ratings.push({ ...r, at: now() });
+      if (this.data.answer_ratings.length > 200) this.data.answer_ratings.splice(0, this.data.answer_ratings.length - 200);
+      await this._save();
+    },
 
     async setFocus(list) { this.data.focus_occasions = list.length ? list : Object.keys(C.OCCASIONS); await this._save(); },
 

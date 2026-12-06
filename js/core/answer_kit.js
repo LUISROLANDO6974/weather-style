@@ -32,6 +32,10 @@
   function buildFacts({ items, prefs = null, model = null, wx = null, occasion = null, rec = null, gap = null, likes = [], byId = {} }) {
     const f = { wardrobe: P().wardrobeSummary(items), count: items.length, types: [...new Set(items.map((it) => it.type))] };
     f.avoid = ((prefs && prefs.avoid) || []).map(I().ruleText);
+    if (prefs && prefs.personal_color && WS.core.personalColor) {
+      const PC = WS.core.personalColor, t = prefs.personal_color.type;
+      f.personal = `${t}(참고) — 얼굴 가까운 옷에 잘 받는 색: ${PC.PALETTES[t].best.join("·")} / 피하면 좋은 색: ${PC.PALETTES[t].avoid.join("·")}`;
+    }
     if (model && model.ready) {
       const slot = K().MODEL_SLOTS.filter((k) => Math.abs(model.slot[k]) >= 0.03).map((k) => `${k}엔 ${model.slot[k] > 0 ? "더 춥게" : "덜 춥게"}`);
       f.body = `착용 기록 ${model.n}개로 배운 체감: ${K().deltaText(model.delta)}${slot.length ? ` · ${slot.join(", ")} 느낌` : ""}`;
@@ -61,6 +65,7 @@
       `[내 옷장 ${f.count}벌]`, f.wardrobe,
       f.avoid && f.avoid.length ? `[안 입는 옷] ${f.avoid.join(", ")} — 절대 추천하지 말 것` : "",
       f.body ? `[내 체감] ${f.body}` : "",
+      f.personal ? `[어울리는 색] ${f.personal}` : "",
       f.weather ? `[날씨] ${f.weather}` : "",
       f.pick ? `[${f.pick.split(":")[0]}] ${f.pick.split(": ").slice(1).join(": ")}` : "",
       f.likes && f.likes.length ? `[❤️ 마음에 들어 저장한 코디] ${f.likes.join(" / ")}` : "",

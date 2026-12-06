@@ -27,6 +27,7 @@
 
     /** 사이드바와 지금 보고 있는 탭을 다시 그립니다. */
     async refresh() {
+      if (!this.settings) return;                 // 시작 직후(설정 읽기 전)에 눌린 경우
       const id = ++this._renderId;
       WS.ui.renderSidebar(document.getElementById("sidebar"));
       document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === this.ui.activeTab));
@@ -60,6 +61,7 @@
     selectTab(key) {
       this.ui.activeTab = key;
       WS.services.local.set("ws_active_tab", key);
+      if (!this.settings) return;                 // 아직 설정을 읽는 중 — 다 읽으면 이 탭으로 그려짐
       this.refresh();
     },
   });

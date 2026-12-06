@@ -152,6 +152,10 @@
     const share = colorFit.total ? colorFit.count / colorFit.total : 0;
     if (share >= 0.6) score += 0.7; else if (share < 0.25) score -= 0.7;
     if (looks.length >= 3) score += 0.3; else if (looks.length === 0) score -= 1;
+    // 🎨 어울리는 색 (얼굴 가까운 옷만)
+    const PCm = WS.core.personalColor, pcType = prefs && prefs.personal_color ? prefs.personal_color.type : null;
+    const pcFit = pcType && PCm && PCm.FACE_ROLES.includes(cand.category) && !cand.colorGuessed ? PCm.colorFit(colorName, pcType) : 0;
+    score += 0.6 * pcFit;
     if (avoided) score = Math.min(score, 2);
     score = round1(clamp(score, 0, 10));
     const verdict = avoided ? "skip" : score >= 7.5 ? "buy" : score >= 5 ? "think" : "skip";
@@ -170,6 +174,7 @@
     } else if (value.picks === 0) reasons.push("넣어 봐도 1년 동안 추천에 한 번도 뽑히지 않아요 — 지금 옷장의 다른 옷이 더 잘 맞아요.");
     else reasons.push(`넣어 보면 1년 준비도 +${Math.max(0, g).toFixed(1)}점 (코디 ${value.cells}벌 중 ${value.picks}벌에 들어감) — 큰 변화는 아니에요.`);
     if (season) reasons.push(`하루 평균 ${season.lo <= -10 ? "−10° 이하" : `${season.lo}°`} ~ ${season.hi >= 32 ? "32° 이상" : `${season.hi}°`}에 맞아요${months.length ? ` — 창원에선 ${monthsText(months)}` : ""}.`);
+    if (pcFit) reasons.push(pcFit > 0 ? `🎨 ${I().josa(colorName, "은", "는")} ${pcType}에 잘 받는 색이라 얼굴이 환해 보여요.` : `🎨 ${I().josa(colorName, "은", "는")} ${pcType}에겐 얼굴 가까이 두면 칙칙해 보일 수 있어요 — ${PCm.PALETTES[pcType].best.slice(0, 2).join("·")} 쪽이 더 잘 받아요.`);
     reasons.push(`색: 내 ${cand.category === "신발" ? "옷" : "다른 역할 옷"} ${colorFit.total}벌 중 ${colorFit.count}벌과 잘 맞아요${share >= 0.6 ? " (어디에나 잘 어울려요)" : share < 0.25 ? " (맞춰 입을 옷이 적어요)" : ""}.`);
 
     // 비추·고민이면 같은 역할의 더 나은 옷 (구매 추천 계산을 그 역할만)

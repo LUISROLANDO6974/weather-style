@@ -40,13 +40,37 @@
   // ===================================================================
   let listEl = null;
   function push(role, ...children) {
-    const el = h("div", { class: `msg msg-${role}` }, h("div", { class: "bubble" }, children));
+    const bubble = h("div", { class: "bubble" }, children);
+    const el = h("div", { class: `msg msg-${role}` }, bubble);
+    if (role === "bot" && WS.ui.voice && WS.ui.voice.canSpeak()) {
+      bubble.append(h("button", { type: "button", class: "speak-btn", title: "소리로 듣기", "aria-label": "소리로 듣기", onclick: () => WS.ui.voice.speak(bubble) }, "🔊"));
+    }
     state().messages.push(el);
     if (listEl && listEl.isConnected) { listEl.append(el); el.scrollIntoView({ behavior: "smooth", block: "end" }); }
     return el;
   }
+  /**
+   * AI를 기다리는 말풍선 + [그만 기다리기]
+   *   ctl.race(promise) — 사용자가 멈추면 CANCELLED 오류로 바로 끝남 (AI 요청은 뒤에서 끝나도 결과는 버림)
+   */
+  function waitBubble(text) {
+    const st = state();
+    const ctl = { cancelled: false };
+    const stop = new Promise((_, reject) => { ctl.cancel = () => { ctl.cancelled = true; reject(new Error("CANCELLED")); }; });
+    stop.catch(() => {});
+    ctl.el = push("bot", WS.ui.spinner(text), h("button", { type: "button", class: "chip-btn", onclick: () => ctl.cancel() }, "✋ 그만 기다리기"));
+    ctl.race = (promise) => Promise.race([promise, stop]);
+    ctl.done = () => { ctl.el.remove(); st.messages = st.messages.filter((m) => m !== ctl.el); };
+    return ctl;
+  }
+  const isCancel = (e) => e && e.message === "CANCELLED";
+
   /** 자유 대화(AI)에 넘길 최근 대화 — 글자만 */
-  const remember = (role, text) => { const h2 = state().history; h2.push({ role, text: String(text).slice(0, 300) }); if (h2.length > 12) h2.splice(0, h2.length - 12); };
+  let saveTimer = null;
+  const remember = (role, text) => {
+    const h2 = state().history; h2.push({ role, text: String(text).slice(0, 300) }); if (h2.length > 40) h2.splice(0, h2.length - 40);
+    clearTimeout(saveTimer); saveTimer = setTimeout(saveLog, 300);      // 사진·버튼으로 이어진 대화도 저장
+  };
   const say = (text) => { remember("bot", text); return push("bot", rich(text, "p")); };
   /** 누르면 그 말을 보낸 것처럼 */
   const chips = (list) => h("div", { class: "chips" }, list.filter(Boolean).map((t) => h("button", { type: "button", class: "chip-btn", onclick: () => send(t) }, t)));
@@ -113,7 +137,7 @@
         const prev = last.outfit && last.outfit[role];
         if (!prev) continue;
         const same = items.filter((it) => it.category === role && it.type === prev.type && it.thickness === prev.thickness);
-        const others = items.filter((it) => it.category === role && !same.includes(it) && !cond.exclude.has(it.id) && !K().offSeason(it, last.wx.slots));
+        const others = items.filter((it) => it.category === role && !same.includes(it) && !cond.exclude.has(it.id) && !(last.wx && K().offSeason(it, last.wx.slots)));
         (others.length ? same : [prev]).forEach((it) => cond.exclude.add(it.id));
         delete cond.require[role];
         notes.push(others.length ? `${role} 바꿔서` : `같은 종류의 다른 ${role}로 (오늘 날씨에 맞는 다른 종류가 옷장에 없어요)`);
@@ -149,14 +173,18 @@
     const po = prefs().pickOptions();
     const opts = { slots: wx.slots, model, occasion, usedCounts: cond.used, exclude: cond.exclude, require: cond.require, bonus: po.bonus, avoidCombos: po.avoidCombos };
     // '더 따뜻하게' / '더 가볍게' — 방금 코디보다 보온력 합이 확실히 크거나 작은 조합만
-    const lastTotal = last && last.rec ? last.rec.clo.base + last.rec.clo.outer : null;
+    // (새로고침 뒤 되살린 코디는 rec 가 없으니 옷에서 다시 계산)
+    const lastTotal = last && last.rec ? last.rec.clo.base + last.rec.clo.outer
+      : last && last.outfit && Object.values(last.outfit).some(Boolean) ? K().outfitClo(last.outfit, last.dress).total : null;
     if (lastTotal !== null && p.adjust > 0) opts.minTotal = lastTotal + 0.02;
     if (lastTotal !== null && p.adjust < 0) opts.maxTotal = lastTotal - 0.02;
     let rec = K().pickComfortOutfit(items, opts);
     if ((opts.minTotal || opts.maxTotal) && !rec.outfit["상의"]) {
       say(p.adjust > 0 ? "옷장에 지금보다 더 따뜻한 조합이 없어요. 대신 겉옷을 끝까지 잠그고, 목도리·장갑을 챙겨 주세요." : "옷장에 지금보다 가벼운 조합이 없어요. 겉옷 앞을 열거나 벗어 주세요.");
-      delete opts.minTotal; delete opts.maxTotal;
+      // 더 따뜻한(가벼운) 게 없으면 '적어도 지금만큼'은 유지 — 오히려 얇아지지 않게
+      if (opts.minTotal) opts.minTotal = lastTotal - 0.001; else opts.maxTotal = lastTotal + 0.001;
       rec = K().pickComfortOutfit(items, opts);
+      if (!rec.outfit["상의"]) { delete opts.minTotal; delete opts.maxTotal; rec = K().pickComfortOutfit(items, opts); }
     }
     thinking.remove(); st.messages = st.messages.filter((m) => m !== thinking);
 
@@ -349,7 +377,7 @@
   async function saveAnswer() {
     const last = state().last;
     if (!last) { say("저장할 코디가 없어요. 먼저 코디를 물어봐 주세요."); return; }
-    const r = await prefs().addLike({ outfit: last.outfit, occasion: last.occasion, label: `${last.wx.label} ${last.occasion}`, comfort: last.rec.comfort, source: "chat" });
+    const r = await prefs().addLike({ outfit: last.outfit, occasion: last.occasion, label: `${last.wx ? last.wx.label : F().dateKey().slice(5)} ${last.occasion}`, comfort: last.rec ? last.rec.comfort : null, source: "chat" });
     say(r.added ? "❤️ 룩북에 저장했어요. 이 옷들은 다음 추천에서 조금 더 자주 골라요." : "이미 룩북에 있는 코디예요.");
   }
   async function dislikeAnswer() {
@@ -402,7 +430,7 @@
   /** 살 옷 순위(1년) — 한 번 계산해 대화 동안 재사용 */
   async function cachedGap(items) {
     const st = state();
-    const key = `${items.length}|${prefs().data.avoid.length}`;
+    const key = `${items.length}|${prefs().data.avoid.length}|${prefs().personalType() || ""}`;
     if (st.gapCache && st.gapCache.key === key) return st.gapCache.g;
     const g = await new Promise((resolve, reject) => {
       const it = I().gapSteps(items, { month: new Date().getMonth() + 1, months: 12, occasions: prefs().data.focus_occasions, model: myModel(), prefs: prefs().data, ...I().RANKING_OPTS });
@@ -424,17 +452,19 @@
     if (wx && items.length) rec = K().pickComfortOutfit(items, { slots: wx.slots, model, occasion, ...prefs().pickOptions() });
     if (BUYISH.test(text) && items.length) { try { gap = await cachedGap(items); } catch (e) { /* 순위 없이 */ } }
     const byId = Object.fromEntries(store().items.map((it) => [it.id, it]));
-    return A().buildFacts({ items, prefs: prefs().data, model, wx, occasion, rec, gap, likes: prefs().data.likes, byId });
+    const facts = A().buildFacts({ items, prefs: prefs().data, model, wx, occasion, rec, gap, likes: prefs().data.likes, byId });
+    return { facts, rec, wx, occasion, day };
   }
 
   /** 근거를 붙여 AI에게 묻고 점검 → 지어낸 옷·안 입는 옷이 있으면 이유를 붙여 한 번 다시 */
-  async function groundedAsk(question, facts, history) {
+  async function groundedAsk(question, facts, history, ctl = null) {
+    const race = (pr) => (ctl ? ctl.race(pr) : pr);
     const prompt = A().buildPrompt(question, facts, history);
-    const r1 = await WS.services.ai.freeChat(prompt, "");
+    const r1 = await race(WS.services.ai.freeChat(prompt, ""));
     if (!r1.text) return null;
     let best = { text: r1.text, provider: r1.provider, check: A().checkAnswer(r1.text, facts), retried: false };
     if (best.check.critical.length) {
-      const r2 = await WS.services.ai.freeChat(`${prompt}${A().retryNote(best.check)}\n[앞 답]\n${r1.text}\n\n고친 답:`, "");
+      const r2 = await race(WS.services.ai.freeChat(`${prompt}${A().retryNote(best.check)}\n[앞 답]\n${r1.text}\n\n고친 답:`, ""));
       if (r2.text) {
         const c2 = A().checkAnswer(r2.text, facts);
         if (c2.score >= best.check.score) best = { text: r2.text, provider: r2.provider, check: c2, retried: true };
@@ -443,35 +473,99 @@
     return best;
   }
 
-  /** 알아듣지 못한 말 → 근거 붙인 AI 답 (AI가 안 되면 근거로 만든 규칙 답) */
+  /** 앱이 계산한 그날 코디를 '이어서 고칠 수 있는' 대화 맥락으로 (AI 답 뒤에 '더 따뜻하게' '다른 코디'가 되게) */
+  function adoptContext(g) {
+    if (!g.rec || !g.wx || !(g.rec.outfit["상의"] || g.rec.outfit["하의"])) return;
+    state().last = { day: g.day, occasion: g.occasion, outfit: g.rec.outfit, dress: null, exclude: [], require: {}, used: {}, adjust: 0, rec: g.rec, wx: g.wx };
+  }
+
+  /** 👍👎 — 이 답이 좋았는지 (AI 설정 탭의 품질 시험 옆에 모아서 보여 줌) */
+  function rateRow(q, r) {
+    const row = h("div", { class: "rate-row" }, h("span", { class: "caption" }, "이 답 어땠어요?"));
+    const rate = async (v) => {
+      row.querySelectorAll("button").forEach((b) => { b.disabled = true; });
+      try { await prefs().rateAnswer({ q: q.slice(0, 120), a: r.text.slice(0, 300), score: r.check.score, rating: v, provider: r.provider }); } catch (e) { /* 저장 실패는 무시 */ }
+      row.append(h("span", { class: "caption" }, v > 0 ? " 고마워요!" : " 알려 줘서 고마워요. 더 구체적으로 물어보면(날짜·상황·원하는 느낌) 답이 좋아져요."));
+    };
+    row.append(h("button", { type: "button", class: "chip-btn", onclick: () => rate(1) }, "👍"), h("button", { type: "button", class: "chip-btn", onclick: () => rate(-1) }, "👎"));
+    return row;
+  }
+
+  /** 알아듣지 못한 말 → 근거 붙인 AI 답 (AI가 안 되면 근거로 만든 규칙 답) + 근거 코디 사진 + 이어 갈 버튼 */
   async function unknownAnswer(p) {
     const s = app().settings;
-    const wait = push("bot", WS.ui.spinner("날씨·옷장·내 체감을 계산하고 답을 쓰는 중…"));
-    const drop = () => { wait.remove(); state().messages = state().messages.filter((m) => m !== wait); };
-    let facts;
-    try { facts = await gatherFacts(p.text, p); } catch (e) { drop(); help("잘 못 알아들었어요. "); return; }
+    const ctl = waitBubble("날씨·옷장·내 체감을 계산하고 답을 쓰는 중…");
+    let g;
+    try { g = await ctl.race(gatherFacts(p.text, p)); } catch (e) {
+      ctl.done();
+      if (isCancel(e)) { say("기다리기를 멈췄어요."); return; }
+      help("잘 못 알아들었어요. "); return;
+    }
+    const facts = g.facts;
+    const evidence = () => (g.rec && (g.rec.outfit["상의"] || g.rec.outfit["하의"])
+      ? [h("p", { class: "label" }, `📌 답의 근거 — 앱이 계산한 ${g.wx ? g.wx.label : ""} ${g.occasion} 코디 ('딱 좋을' ${pct(g.rec.comfort)})`), views.miniLook(g.rec.outfit)] : []);
+    const follow = () => chips([g.rec ? "❤️ 이거 좋아" : null, g.rec ? "다른 코디" : null, g.rec ? "더 따뜻하게" : null, "🛍️ 새 옷으로 추천해줘", "뭐 사면 좋을까?"]);
     if (s.chat_ai === false) {
-      drop();
-      push("bot", WS.ui.textBlock(A().factsAnswer(p.text, facts)), caption("🧭 AI 자유 대화가 꺼져 있어 계산 결과로만 답했어요."));
+      ctl.done(); adoptContext(g);
+      push("bot", WS.ui.textBlock(A().factsAnswer(p.text, facts)), ...evidence(), caption("🧭 AI 자유 대화가 꺼져 있어 계산 결과로만 답했어요."), follow());
       return;
     }
     const history = state().history.slice(-7, -1);
-    let r = null;
-    try { r = await groundedAsk(p.text, facts, history); } catch (e) { r = null; }
-    drop();
+    let r = null, cancelled = false;
+    try { r = await groundedAsk(p.text, facts, history, ctl); } catch (e) { cancelled = isCancel(e); r = null; }
+    ctl.done(); adoptContext(g);
     if (!r) {
-      push("bot", WS.ui.textBlock(A().factsAnswer(p.text, facts)), caption("🧭 AI에 연결하지 못해 계산 결과로만 답했어요 (인터넷 또는 로컬 AI 확인)."));
+      push("bot", WS.ui.textBlock(A().factsAnswer(p.text, facts)), ...evidence(),
+        caption(cancelled ? "🧭 기다리기를 멈춰서 계산 결과로만 답했어요." : "🧭 AI에 연결하지 못해 계산 결과로만 답했어요 (인터넷 또는 로컬 AI 확인)."), follow());
       return;
     }
     remember("bot", r.text);
     const fails = r.check.checks.filter((c) => !c.ok);
-    push("bot", WS.ui.textBlock(r.text),
-      caption(`🧭 ${r.provider} · 품질 점검 ${r.check.score}점${r.retried ? " (한 번 고쳐 씀)" : ""}${fails.length ? ` — 아쉬운 점: ${fails.map((c) => c.name + (c.note ? `(${c.note})` : "")).join(", ")}` : " — 내 옷만 사용·숫자 맞음"} · 사진은 보내지 않음`));
+    push("bot", WS.ui.textBlock(r.text), ...evidence(),
+      caption(`🧭 ${r.provider} · 품질 점검 ${r.check.score}점${r.retried ? " (한 번 고쳐 씀)" : ""}${fails.length ? ` — 아쉬운 점: ${fails.map((c) => c.name + (c.note ? `(${c.note})` : "")).join(", ")}` : " — 내 옷만 사용·숫자 맞음"} · 사진은 보내지 않음`),
+      rateRow(p.text, r), follow());
+  }
+
+  /**
+   * 🧭 규칙이 못 알아들은 말 → AI에게 '분류만' 시켜 앱 기능으로 (core/intent_router.js)
+   *   열린 질문(어떻게·왜·팁…)은 바로 자유 답변으로 가므로 여기 오지 않음
+   */
+  async function routeWithAI(text) {
+    const s = app().settings;
+    if (s.chat_ai === false) return null;
+    const R = WS.core.intent;
+    const ctl = waitBubble("무슨 뜻인지 알아보는 중…");
+    let reply = null;
+    try { reply = await ctl.race(WS.services.ai.freeChat(R.routerPrompt(text), "")); } catch (e) { ctl.done(); if (isCancel(e)) return { cancelled: true }; return null; }
+    ctl.done();
+    const v = R.validate(R.extractJson(reply && reply.text));
+    if (!v.ok) return null;
+    push("bot", caption(`🧭 '${R.describe(v)}'(으)로 알아들었어요${reply.provider ? ` · ${reply.provider}` : ""}`));
+    return R.toParsed(v, text, { last: state().last });
   }
 
   // ===================================================================
   // ⑤ 답변 품질 시험 — 질문 12개 × (근거 없이 / 근거 포함) 점수 비교 ('AI 설정' 탭)
   // ===================================================================
+  /** 실제 대화에서 받은 👍/👎 — 시험 질문이 아니라 내가 진짜 물어본 것에 대한 평가 */
+  function ratingsBlock() {
+    const rs = (prefs().data.answer_ratings || []).filter((r) => r && (r.rating === 1 || r.rating === -1));
+    if (!rs.length) return caption("💬 대화에서 AI 답 아래 👍/👎를 누르면 여기에 실제 만족도가 쌓여요.");
+    const up = rs.filter((r) => r.rating === 1).length;
+    const scored = rs.filter((r) => typeof r.score === "number");
+    const avgBy = (v) => { const xs = scored.filter((r) => r.rating === v).map((r) => r.score); return xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : null; };
+    const byProvider = {};
+    for (const r of rs) { const k = r.provider || "?"; (byProvider[k] = byProvider[k] || [0, 0])[r.rating === 1 ? 0 : 1]++; }
+    const bad = rs.filter((r) => r.rating === -1).slice(-5).reverse();
+    return h("div", { class: "rating-sum" },
+      h("h4", {}, `👍👎 실제 대화 평가 ${rs.length}개`),
+      h("p", {}, `만족 ${Math.round((up / rs.length) * 100)}% (👍 ${up} · 👎 ${rs.length - up})` +
+        (avgBy(1) !== null && avgBy(-1) !== null ? ` · 자동 점검 평균 👍 ${avgBy(1)}점 / 👎 ${avgBy(-1)}점` : "")),
+      caption(Object.entries(byProvider).map(([k, [u, d]]) => `${k}: 👍${u} 👎${d}`).join(" · ")),
+      bad.length ? WS.ui.details(`👎 받은 질문 ${bad.length}개 (고칠 곳 찾기)`, bad.map((r) => h("div", { class: "eval-row" },
+        h("p", {}, h("b", {}, r.q || "(질문 없음)")), r.a ? WS.ui.textBlock(String(r.a).slice(0, 400)) : null))) : null);
+  }
+
   WS.ui.answerEvalSection = () => {
     const ui = app().ui;
     const box = h("section", { class: "section" }, h("h3", {}, "🧪 스타일리스트 답변 품질 시험"),
@@ -489,7 +583,7 @@
         for (let i = 0; i < qs.length; i++) {
           const q = qs[i];
           const pq = P().parse(q, { items: store().items });
-          const facts = await gatherFacts(q, pq);
+          const { facts } = await gatherFacts(q, pq);
           bar.set((i + 0.3) / qs.length, `${i + 1}/${qs.length} 근거 없이: ${q}`);
           const plain = await WS.services.ai.freeChat(A().plainPrompt(q, facts), "");
           bar.set((i + 0.6) / qs.length, `${i + 1}/${qs.length} 근거 포함: ${q}`);
@@ -502,7 +596,7 @@
       ui.evalResult = { at: new Date().toISOString(), rows };
       app().refresh();
     }, { kind: ui.evalResult ? "secondary" : "primary" });
-    box.append(run, area);
+    box.append(run, area, ratingsBlock());
     const res = ui.evalResult;
     if (!res) return box;
     const avg = (k) => { const xs = res.rows.map((r) => r[k] && r[k].check.score).filter((x) => x !== undefined && x !== null); return xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : null; };
@@ -540,10 +634,30 @@
       types.map((t) => h("button", { type: "button", class: "chip-btn", onclick: () => onPick(t) }, t)))));
   }
 
+  /** 사진 → 사람 사진인지 · 피부 톤 (이 기기 안에서만, 사진은 저장 안 함) */
+  async function analyzePerson(file) {
+    const bmp = await createImageBitmap(file);
+    const w = Math.min(200, bmp.width), hh = Math.max(1, Math.round((bmp.height * w) / bmp.width));
+    const c = document.createElement("canvas");
+    c.width = w; c.height = hh;
+    const g = c.getContext("2d", { willReadFrequently: true });
+    g.drawImage(bmp, 0, 0, w, hh);
+    return WS.core.personalColor.analyzePixels(g.getImageData(0, 0, w, hh).data, w, hh);
+  }
+
   async function judgePhoto(file, note = "") {
     const url = URL.createObjectURL(file);
-    push("me", h("img", { src: url, class: "chat-photo", alt: "보낸 옷 사진" }), note ? h("p", {}, note) : null);
-    remember("user", `(옷 사진) ${note}`);
+    push("me", h("img", { src: url, class: "chat-photo", alt: "보낸 사진" }), note ? h("p", {}, note) : null);
+    remember("user", `(사진) ${note}`);
+    // 👤 사람(얼굴) 사진이면 → 어울리는 색 / 아니면 → 이 옷 어때?
+    let person = null;
+    try { person = await analyzePerson(file); } catch (e) { person = null; }
+    if ((person && person.person) || RX_PERSON.test(note)) { await personalFromPhoto(person, { url, file }); return; }
+    await judgeClothingPhoto(file, url);
+  }
+  const RX_PERSON = /(증명\s*사진|내\s*얼굴|얼굴\s*사진|퍼스널|어울리는\s*색|나한테|나에게)/;
+
+  async function judgeClothingPhoto(file, url) {
     const wait = push("bot", WS.ui.spinner("사진에서 옷 종류·두께·색을 알아보는 중… (처음 한 번은 AI를 받느라 1분쯤)"));
     let color = null, cls = null, err = null;
     try { color = await WS.services.images.dominantColor(file); } catch (e) { /* 색은 회색으로 */ }
@@ -552,11 +666,88 @@
     const ctx = { photoUrl: url, file };
     if (!cls) {
       const box = push("bot", rich(`사진으로 종류를 알아내지 못했어요${err ? ` (${errText(err)})` : ""}. **어떤 옷인가요?**`, "p"));
-      box.querySelector(".bubble").append(typePicker((t) => judgeCandidate({ type: t, thickness: "중간", color, thicknessGuessed: true }, ctx)));
+      box.querySelector(".bubble").append(typePicker((t) => judgeCandidate({ type: t, thickness: "중간", color, thicknessGuessed: true }, ctx)),
+        h("button", { type: "button", class: "chip-btn", onclick: () => personalFromPhoto(null, { url, file }, true) }, "👤 사람 사진이에요 (어울리는 색)"));
       return;
     }
     await judgeCandidate({ type: cls.type, thickness: cls.thickness, color, type_score: cls.type_score, aiScore: cls.type_score }, ctx);
   }
+
+  // ===================================================================
+  // 🎨 어울리는 색 (core/personal_color.js) — 사진은 이 기기 안에서만 계산, 결과 한 줄만 저장
+  // ===================================================================
+  const PCm = () => WS.core.personalColor;
+  const shopName = (name, what = "니트") => WS.core.shopping.shopLinks(`${name} ${what}`)[0][1];
+
+  function typeButtons(onPick, current = null) {
+    return h("div", { class: "chips" }, Object.entries(PCm().TYPES).map(([t, v]) => h("button", {
+      type: "button", class: `chip-btn${t === current ? " on" : ""}`, onclick: () => onPick(t),
+    }, `${v.emoji} ${t}`)));
+  }
+  async function savePersonal(pc) {
+    await prefs().setPersonalColor(pc);
+    app().ui.gap = null; app().ui.diag = null; state().gapCache = null;
+    personalReport(pc.type);
+  }
+
+  async function personalFromPhoto(res, ctx, forced = false) {
+    if (forced && ctx.file) { try { res = await analyzePerson(ctx.file); } catch (e) { res = null; } }
+    const pick = (t) => savePersonal({ type: t, source: "manual" });
+    if (!res || !res.type) {
+      push("bot", rich("얼굴 피부를 충분히 찾지 못했어요. **정면·밝은 곳**에서 찍은 사진(증명사진처럼 얼굴이 가운데)을 보내 주시거나, 아래에서 직접 골라 주세요.", "p"),
+        typeButtons(pick), caption("사진은 이 기기 안에서만 계산하고 저장하지 않아요."));
+      return;
+    }
+    const T = PCm().TYPES[res.type];
+    remember("bot", `어울리는 색(사진 참고): ${res.type}`);
+    push("bot",
+      h("div", { class: "pc-head" },
+        h("span", { class: "pc-skin", style: { background: `rgb(${res.rgb.join(",")})` }, title: "사진에서 찾은 피부색" }),
+        h("div", {}, h("p", { class: "judge-verdict" }, `${T.emoji} ${res.type}`, h("span", { class: "judge-score" }, ` · 참고용 · 판단 ${res.confidence}`)),
+          h("p", { class: "caption" }, T.text))),
+      caption(`피부 밝기 L* ${Math.round(res.lab[0])} · 색상각 ${Math.round(res.hue)}° (${res.warm ? "노란 기 → 웜" : "붉은·분홍 기 → 쿨"}) · ${res.light ? "밝은 톤" : "깊은 톤"}. ` +
+        "조명·보정·화이트밸런스에 따라 크게 달라지니, 평소 느낌과 다르면 아래에서 직접 골라 주세요."),
+      h("div", { class: "row" },
+        button("✅ 이 결과로 저장", () => savePersonal({ type: res.type, source: "photo", confidence: res.confidence, hue: res.hue, L: Math.round(res.lab[0]) }), { kind: "primary", small: true }),
+        ctx.file ? button("👕 옷 사진이었어요 (판정)", () => judgeClothingPhoto(ctx.file, ctx.url), { small: true }) : null),
+      h("p", { class: "label" }, "다른 톤으로 직접 고르기"), typeButtons(pick, res.type),
+      caption("🔒 사진은 이 기기 안에서만 계산했고 저장하거나 보내지 않았어요."));
+  }
+
+  /** 저장된 어울리는 색으로: 잘 받는 색 · 피할 색 · 내 옷장 점검 · 살 옷 */
+  function personalReport(type) {
+    const PC = PCm(), T = PC.TYPES[type], pal = PC.PALETTES[type];
+    const fit = PC.wardrobeFit(store().items, type);
+    const chipsOf = (names, link) => h("div", { class: "rank-colors" }, names.map((n) => (link
+      ? h("a", { class: "color-chip", href: shopName(n), target: "_blank", rel: "noopener noreferrer", title: `무신사에서 '${n} 니트' 검색` }, h("span", { class: "swatch", style: { background: C.SWATCH_HEX[n] || "#999" } }), n)
+      : h("span", { class: "color-chip off" }, h("span", { class: "swatch", style: { background: C.SWATCH_HEX[n] || "#999" } }), n))));
+    const thumbs = (list) => h("div", { class: "worn-list" }, list.slice(0, 6).map((it) => h("div", { class: "worn" }, views.itemImage(it, `${C.COLOR_NAME_KO[WS.core.shopping.colorKey(it)] || ""} ${it.type}`, "sm"))));
+    remember("bot", `어울리는 색 ${type}: 잘 받는 색 ${pal.best.join("·")}, 피할 색 ${pal.avoid.join("·")}`);
+    push("bot",
+      rich(`${T.emoji} **${type}** 기준으로 볼게요 (참고용). ${T.text}`, "p"),
+      h("p", { class: "label" }, "얼굴 가까이(상의·겉옷) 잘 받는 색 — 누르면 무신사"), chipsOf(pal.best, true),
+      h("p", { class: "label" }, "얼굴 가까이는 피하면 좋은 색"), chipsOf(pal.avoid, false),
+      rich(`내 상의·겉옷 **${fit.total}벌** 중 잘 받는 색 **${fit.good.length}벌** · 무난 ${fit.neutral.length}벌 · 얼굴 가까이는 피하면 좋은 색 **${fit.avoid.length}벌**`, "p"),
+      fit.good.length ? [h("p", { class: "label" }, "👍 잘 받는 옷"), thumbs(fit.good)] : null,
+      fit.avoid.length ? [h("p", { class: "label" }, "🤏 얼굴에서 먼 곳으로 돌리면 좋은 옷"), thumbs(fit.avoid),
+        caption("이 색 옷은 하의로 돌리거나, 잘 받는 색 상의를 안에 받쳐 입어 얼굴 쪽 색을 바꿔 보세요.")] : null,
+      caption("이제 오늘 코디·대화 추천에서 잘 받는 색 상의·겉옷을 조금 더 자주 고르고, 살 옷 순위·'이 옷 어때?'의 색도 이 기준으로 골라요."),
+      chips(["뭐 사면 좋을까?", "오늘 뭐 입지?"]));
+  }
+
+  async function personalAnswer() {
+    const pc = prefs().data.personal_color;
+    if (pc) {
+      push("bot", caption(`저장된 결과: ${PCm().summary(pc)} · ${String(pc.at || "").slice(0, 10)}`), h("p", { class: "label" }, "다른 톤으로 바꾸기"),
+        typeButtons((t) => savePersonal({ type: t, source: "manual" }), pc.type));
+      personalReport(pc.type);
+      return;
+    }
+    push("bot", rich("**📷 정면 얼굴 사진(증명사진처럼)**을 보내 주시면 피부 톤으로 어울리는 색을 참고로 알려 드려요. 아래에서 직접 골라도 돼요.", "p"),
+      typeButtons((t) => savePersonal({ type: t, source: "manual" })),
+      caption("🔒 사진은 이 기기 안에서만 계산하고 저장하지 않아요. 결과(예: '가을 웜') 한 줄만 저장돼요."));
+  }
+
 
   function judgeTextAnswer(p) {
     const ref = p.target;
@@ -635,44 +826,100 @@
   // ===================================================================
   // 보내기
   // ===================================================================
+  /** 의도 → 답하는 함수 */
+  async function dispatch(p) {
+    switch (p.intent) {
+      case "recommend": await recommend(p); break;
+      case "weather": await weatherAnswer(p); break;
+      case "upgrade": await upgradeAnswer(p); break;
+      case "judge": await judgeTextAnswer(p); break;
+      case "judge_photo": say("📷 버튼을 눌러 옷 사진(무신사 캡처도 돼요)을 보내 주세요. 붙여 넣기(Ctrl+V)도 돼요."); break;
+      case "personal_color": await personalAnswer(); break;
+      case "buy": await buyAnswer(); break;
+      case "diagnose": await diagnoseAnswer(); break;
+      case "when_item": whenAnswer(p); break;
+      case "avoid": avoidAnswer(p); break;
+      case "unavoid": await unavoidAnswer(p); break;
+      case "set_thickness": setThicknessAnswer(p); break;
+      case "save": await saveAnswer(); break;
+      case "dislike": await dislikeAnswer(); break;
+      case "help": help(); break;
+      default: await unknownAnswer(p);
+    }
+  }
+
+  /** 이번 질문에 대한 마지막 답 말풍선에 걸린 시간 ⏱ */
+  function stampTime(before, ms) {
+    const mine = state().messages.slice(before).filter((m) => m.classList.contains("msg-bot"));
+    const lastBot = mine[mine.length - 1];
+    if (lastBot) lastBot.querySelector(".bubble").append(h("span", { class: "msg-time", title: "질문부터 답까지 걸린 시간" }, `⏱ ${(ms / 1000).toFixed(1)}초`));
+  }
+
   async function send(text) {
     const st = state();
     const t = String(text || "").trim();
     if (!t || st.busy) return;
-    if (t === "처음부터 다시") { st.last = null; push("me", t); say("좋아요, 조건을 모두 지웠어요. 무엇을 도와드릴까요?"); return; }
+    if (t === "처음부터 다시") { st.last = null; push("me", t); say("좋아요, 조건을 모두 지웠어요. 무엇을 도와드릴까요?"); saveLog(); return; }
     if (t === "다른 옷도 물어볼래요") { push("me", t); say("📷 사진을 보내거나 '네이비 로퍼 어때?'처럼 말해 주세요."); return; }
     push("me", t);
     remember("user", t);
     st.busy = true;
+    const t0 = performance.now(), before = st.messages.length;
     try {
-      const p = P().parse(t.replace(/^❤️\s*|^👎\s*/, ""), { items: store().items, last: st.last });
+      let p = P().parse(t.replace(/^❤️\s*|^👎\s*|^🛍️\s*/, ""), { items: store().items, last: st.last });
       if (/^(내일|그다음 날)은\?$/.test(t) && st.last) {
         p.intent = "recommend"; p.day = Math.min(10, st.last.day + 1); p.followUp = false; p.require = []; p.exclude = []; p.swapRoles = []; p.another = false;
       }
-      switch (p.intent) {
-        case "recommend": await recommend(p); break;
-        case "weather": await weatherAnswer(p); break;
-        case "upgrade": await upgradeAnswer(p); break;
-        case "judge": await judgeTextAnswer(p); break;
-        case "judge_photo": say("📷 버튼을 눌러 옷 사진(무신사 캡처도 돼요)을 보내 주세요. 붙여 넣기(Ctrl+V)도 돼요."); break;
-        case "buy": await buyAnswer(); break;
-        case "diagnose": await diagnoseAnswer(); break;
-        case "when_item": whenAnswer(p); break;
-        case "avoid": avoidAnswer(p); break;
-        case "unavoid": await unavoidAnswer(p); break;
-        case "set_thickness": setThicknessAnswer(p); break;
-        case "save": await saveAnswer(); break;
-        case "dislike": await dislikeAnswer(); break;
-        case "help": help(); break;
-        default: await unknownAnswer(p);
+      // 규칙이 못 알아들은 말(열린 질문 제외) → AI가 앱 기능으로 분류해 보고, 안 되면 자유 답변
+      if (p.intent === "unknown" && !p.open) {
+        const routed = await routeWithAI(t);
+        if (routed && routed.cancelled) { say("기다리기를 멈췄어요."); return; }
+        if (routed) p = routed;
       }
+      await dispatch(p);
     } catch (e) {
       console.error(e);
       say(`처리 중 오류가 났어요: ${errText(e)}`);
     } finally {
       st.busy = false;
+      stampTime(before, performance.now() - t0);
+      saveLog();
     }
   }
+
+  // ===================================================================
+  // 대화 저장 — 새로고침해도 이어지게 (글자와 '방금 코디'의 옷 id만, 이 브라우저에)
+  // ===================================================================
+  const LOG_KEY = "ws_chat_log_v1";
+  function saveLog() {
+    const st = state();
+    const last = st.last && st.last.outfit ? { day: st.last.day, occasion: st.last.occasion, date: F().dateKey(),
+      ids: Object.fromEntries(C.OUTFIT_ROLES.filter((r) => st.last.outfit[r]).map((r) => [r, st.last.outfit[r].id])) } : null;
+    try { localStorage.setItem(LOG_KEY, JSON.stringify({ v: 1, history: st.history.slice(-40), last })); } catch (e) { /* 저장 못 해도 대화는 계속 */ }
+  }
+  function loadLog() {
+    try { const d = JSON.parse(localStorage.getItem(LOG_KEY) || "null"); return d && d.v === 1 ? d : null; } catch (e) { return null; }
+  }
+  function clearLog() { try { localStorage.removeItem(LOG_KEY); } catch (e) { /* 무시 */ } }
+
+  /** 처음 열 때: 지난 대화(글자)와 오늘 보던 코디를 되살림 */
+  function restoreLog() {
+    const st = state();
+    if (st.restored) return;
+    st.restored = true;
+    const d = loadLog();
+    if (!d || !Array.isArray(d.history) || !d.history.length) return;
+    st.history = d.history.slice(-40);
+    const byId = Object.fromEntries(store().items.map((it) => [it.id, it]));
+    if (d.last && d.last.date === F().dateKey() && Object.values(d.last.ids || {}).every((id) => byId[id])) {
+      st.last = { day: d.last.day, occasion: d.last.occasion, outfit: Object.fromEntries(C.OUTFIT_ROLES.map((r) => [r, d.last.ids[r] ? byId[d.last.ids[r]] : null])),
+        dress: null, exclude: [], require: {}, used: {}, adjust: 0, rec: null, wx: null, restored: true };
+    }
+    const lines = st.history.slice(-12).map((x) => h("p", { class: `log-line ${x.role}` }, h("b", {}, x.role === "user" ? "나 " : "🧥 "), x.text));
+    push("bot", WS.ui.details(`💬 지난 대화 ${st.history.length}개 이어 가기`, [h("div", { class: "log" }, lines),
+      st.last ? caption(`오늘 보던 코디(${Object.values(st.last.outfit).filter(Boolean).map((x) => x.type).join("+")})도 기억하고 있어요 — '더 따뜻하게' '다른 코디'로 이어서 고칠 수 있어요.`) : null]));
+  }
+
   WS.ui.chatSend = send;
 
   // ===================================================================
@@ -681,14 +928,16 @@
   WS.ui.tabs.chat = async (root) => {
     const st = state();
     listEl = h("div", { class: "chat-list", "aria-live": "polite" });
-    if (!st.messages.length) {
+    const fresh = !st.messages.length;
+    if (fresh) {
       const n = store().items.length;
       const model = myModel();
       push("bot",
         rich(`안녕하세요! 옷장 **${n}벌**을 아는 나만의 스타일리스트예요. 살까 고민되는 옷은 📷 사진이나 '네이비 로퍼 어때?'처럼 물어보세요.` +
           (model.ready ? ` 착용 기록 ${model.n}개로 배운 내 체감(${K().deltaText(model.delta)})도 반영해요.` : ""), "p"),
-        chips(["네이비 로퍼 어때?", "오늘 뭐 입지?", "내일 출근룩 추천해줘", "뭐 사면 좋을까?", "내 스타일 어때?", "도움말"]));
+        chips(["네이비 로퍼 어때?", "오늘 뭐 입지?", "내일 출근룩 추천해줘", "뭐 사면 좋을까?", "나한테 어울리는 색은?", "도움말"]));
     }
+    if (fresh && !st.restoreTried) { st.restoreTried = true; restoreLog(); }
     listEl.append(...st.messages);
     const input = h("input", { type: "text", class: "chat-input", placeholder: "예: 검정 가죽자켓 어때? / 내일 뭐 입지? / 📷 사진 보내기", enterkeyhint: "send", "aria-label": "메시지" });
     const sendPhoto = (f) => { if (!f || !/^image\//.test(f.type) || st.busy) return; const note = input.value.trim(); input.value = ""; st.busy = true; judgePhoto(f, note).finally(() => { st.busy = false; }); };
@@ -696,15 +945,18 @@
     input.addEventListener("paste", (e) => { const f = [...(e.clipboardData || {}).files || []].find((x) => /^image\//.test(x.type)); if (f) { e.preventDefault(); sendPhoto(f); } });
     listEl.addEventListener("dragover", (e) => e.preventDefault());
     listEl.addEventListener("drop", (e) => { e.preventDefault(); sendPhoto([...e.dataTransfer.files].find((x) => /^image\//.test(x.type))); });
+    const V = WS.ui.voice;
+    const mic = V && V.canListen() ? h("button", { type: "button", class: "btn btn-secondary mic-btn", title: "말로 물어보기", "aria-label": "음성 입력",
+      onclick: (e) => { if (st.busy) return; V.listen({ button: e.currentTarget, onText: (t) => { input.value = t; }, onFinal: (t) => { input.value = ""; if (t.trim()) send(t); } }); } }, "🎤") : null;
     const form = h("form", { class: "chat-form", onsubmit: (e) => { e.preventDefault(); const v = input.value; input.value = ""; send(v); } },
       h("label", { class: "btn btn-secondary chat-photo-btn", title: "옷 사진 보내기 (이 옷 어때?)" }, photo, "📷"),
-      input, h("button", { type: "submit", class: "btn btn-primary" }, "보내기"));
+      input, mic, h("button", { type: "submit", class: "btn btn-primary" }, "보내기"));
     const s = app().settings;
     root.replaceChildren(h("section", { class: "chat" },
       h("div", { class: "chat-head" }, h("h2", {}, "💬 나만의 스타일리스트"),
         caption("아무거나 물어보세요. 옷 사진을 보내면 내 옷장과 비교해 살지 말지 판정하고, 내 옷으로 코디를 짜 줘요."),
         checkbox("AI 자유 대화 (정해진 말이 아니어도 답함 · 옷장 목록 글자만 전송)", s.chat_ai !== false, async (v) => { s.chat_ai = v; await WS.services.settings.save(s); }),
-        st.messages.length > 1 ? button("대화 지우기", () => { st.messages = []; st.last = null; st.history = []; app().refresh(); }, { small: true }) : null),
+        st.messages.length > 1 ? button("대화 지우기", () => { st.messages = []; st.last = null; st.history = []; st.restored = false; clearLog(); app().refresh(); }, { small: true }) : null),
       listEl, form));
     if (app().ui.chatPrefill) { input.value = app().ui.chatPrefill; app().ui.chatPrefill = null; }
     setTimeout(() => { const lastMsg = listEl.lastElementChild; if (lastMsg) lastMsg.scrollIntoView({ block: "end" }); }, 0);

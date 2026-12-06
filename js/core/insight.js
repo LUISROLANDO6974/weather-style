@@ -282,14 +282,21 @@
   }
 
   /** 새 옷과 어울릴 색 (그 코디에서 짝이 되는 옷의 색 기준) — 이미 같은 종류·같은 색이 있으면 다음 색 */
-  function suggestColors(cand, outfit, items) {
+  function suggestColors(cand, outfit, items, pcType = null) {
     const refRole = C.REFERENCE_ROLE[cand.category] || "상의";
     const ref = (outfit && outfit[refRole]) || null;
     const base = ref ? WS.core.shopping.colorKey(ref) : "neutral";
     const owned = new Set((items || []).filter((it) => it.type === cand.type && it.color).map((it) => koName(nameOf(it.color))));
     const names = WS.core.shopping.matchingColorNames(base, cand.type);
-    const fresh = names.filter((n) => !owned.has(n));
-    return { names: (fresh.length ? fresh : names).slice(0, 3), ref, refRole };
+    let fresh = names.filter((n) => !owned.has(n));
+    if (!fresh.length) fresh = names;
+    // 🎨 어울리는 색이 있으면 얼굴 가까운 옷(상의·겉옷)은 잘 받는 색부터, 피할 색은 빼기 (+ 잘 받는 색 하나 더 후보로)
+    const PC = WS.core.personalColor;
+    if (pcType && PC && PC.FACE_ROLES.includes(cand.category)) {
+      const extra = PC.PALETTES[pcType].best.filter((n) => !owned.has(n) && !fresh.includes(n)).slice(0, 1);
+      fresh = PC.reorder([...fresh, ...extra], pcType);
+    }
+    return { names: fresh.slice(0, 3), ref, refRole };
   }
 
   // 검색어 앞말: 구두·로퍼는 '보온 구두'처럼 이상해지니 두께 말을 붙이지 않음
@@ -336,7 +343,7 @@
     const occs = (list) => [...new Set(list)].join("·");
     const suggestions = picked.map((r) => {
       const { c, b } = r.best;
-      const col = suggestColors(r.cand, c.outfit, items);
+      const col = suggestColors(r.cand, c.outfit, items, prefs && prefs.personal_color ? prefs.personal_color.type : null);
       const partners = C.OUTFIT_ROLES.map((role) => c.outfit[role]).filter((it) => it && it.id !== r.cand.id);
       const reasons = [];
       const dComfort = c.comfort - b.comfort, dFit = c.fit - b.fit;
@@ -431,7 +438,7 @@
     }
     const options = picked.map((x) => {
       const now = cur[x.cand.category];
-      const col = suggestColors(x.cand, x.outfit, items);
+      const col = suggestColors(x.cand, x.outfit, items, prefs && prefs.personal_color ? prefs.personal_color.type : null);
       const title = `${thickWord(x.cand)}${x.cand.type}`.trim();
       const query = `${col.names[0] || ""} ${title}`.trim();
       // 화면에서 새 옷 칸을 추천 색으로 칠하도록

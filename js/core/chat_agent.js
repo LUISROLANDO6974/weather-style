@@ -61,10 +61,11 @@
   const THICK_WORDS = [["얇은", "얇음"], ["얇음", "얇음"], ["가벼운", "얇음"], ["도톰한", "두꺼움"], ["두꺼운", "두꺼움"], ["두꺼움", "두꺼움"], ["따뜻한", "두꺼움"], ["중간", "중간"]];
 
   const OCC_WORDS = [
-    [/(출근|회사|근무|직장|사무실|면접|미팅|회의|부대|일하러|일 가)/, "출근"],
-    [/(학교|수업|캠퍼스|강의|야간|등교|과제|시험|발표)/, "캠퍼스"],
-    [/(데이트|소개팅|약속|모임|결혼식|여자친구|남자친구|애인)/, "데이트"],
-    [/(데일리|평소|동네|산책|장보|집 앞|주말 나들이|편하게)/, "데일리"],
+    // 격식 있는 자리(면접·하객·상견례)는 '출근'의 단정한 기준으로 고름
+    [/(출근|회사|근무|직장|사무실|면접|미팅|회의|부대|일하러|일 가|결혼식|하객|상견례|장례|조문|격식|단정)/, "출근"],
+    [/(학교|수업|캠퍼스|강의|야간|등교|과제|시험|발표|도서관)/, "캠퍼스"],
+    [/(데이트|소개팅|약속|모임|여자친구|남자친구|애인|기념일|분위기\s*좋은|레스토랑)/, "데이트"],
+    [/(데일리|평소|동네|산책|장보|집 앞|주말 나들이|편하게|여행|나들이|캠핑|등산|운동|마트)/, "데일리"],
   ];
 
   const WEEK = ["일", "월", "화", "수", "목", "금", "토"];
@@ -168,6 +169,7 @@
     another: /(다른|딴|또\s*다른|말고|대신|바꿔|바꾸|새로)/,
     oneOff: /(말고|빼고|대신|제외하고|없이)/,
     open: /(어떻게\s*하면|어떻게\s*입|왜|무슨\s*차이|차이가|어떤\s*게\s*나|방법|팁|조언|알려\s*줘|설명|심심|센스|분위기|느낌|잘\s*입는|꿀팁)/,
+    personal: /(퍼스널\s*컬러|어울리는\s*색|무슨\s*색이\s*(잘\s*)?(받|어울)|어떤\s*색이\s*(잘\s*)?(받|어울)|웜\s*톤|쿨\s*톤|피부\s*톤|얼굴.*(색|어울)|증명\s*사진|나한테\s*어울리는|나에게\s*어울리는)/,
     help: /(도움말|뭘\s*할\s*수|뭐\s*할\s*수|사용법|어떻게\s*써|명령)/,
   };
 
@@ -194,6 +196,8 @@
       const thickness = /얇|통풍/.test(word) ? "얇음" : /두껍|두꺼|보온/.test(word) ? "두꺼움" : "중간";
       return { ...out, intent: "set_thickness", target: typedRefs[0], thickness };
     }
+    // "나한테 어울리는 색?" "퍼스널 컬러" → 사람 사진으로 어울리는 색 (또는 저장된 결과)
+    if (RX.personal.test(t)) return { ...out, intent: "personal_color" };
     // "마음에 안 들어, 새 옷으로 추천해줘" → 그날 코디를 바꿔 줄 새 옷 (앞 코디가 있으면 그것 기준)
     if (RX.upgrade.test(t) && !typedRefs.length) return { ...out, intent: "upgrade" };
     if (RX.unavoid.test(t) && refs.length) return { ...out, intent: "unavoid", target: typedRefs[0] || refs[0] };
@@ -220,7 +224,7 @@
     }
     if (RX.weather.test(t) && !RX.outfit.test(t) && !typedRefs.length && !another && adjust === 0) return { ...out, intent: "weather" };
     // "어떻게 하면 덜 심심하게 입을 수 있어?" 같은 열린 질문은 코디 한 벌이 아니라 대화로 (AI)
-    if (RX.open.test(t) && day === null && occasion === null && adjust === 0 && !typedRefs.length && !another) return { ...out, intent: "unknown" };
+    if (RX.open.test(t) && day === null && occasion === null && adjust === 0 && !typedRefs.length && !another) return { ...out, intent: "unknown", open: true };
     const wantsOutfit = RX.outfit.test(t) || day !== null || occasion !== null || adjust !== 0 || another || typedRefs.length > 0;
     if (wantsOutfit) {
       return { ...out, intent: "recommend", followUp: Boolean(last) && (day === null && occasion === null) && (another || adjust !== 0 || exclude.length > 0 || swapRoles.length > 0 || (!RX.outfit.test(t) && require.length > 0)),
@@ -316,7 +320,7 @@
   const HELP_EXAMPLES = [
     "내일 출근룩 추천해줘", "오늘 뭐 입지?", "회색 코트랑 뭐 입어?", "패딩 말고 다른 거", "더 따뜻하게",
     "신발 바꿔줘", "토요일 데이트 코디", "청바지 언제 입어?", "뭐 사면 좋을까?", "내 스타일 어때?",
-    "검정 가죽자켓 어때?", "베이지 니트 살까?", "마음에 안 들어, 새 옷으로 추천해줘", "📷 사진 보내고 '이 옷 어때?'",
+    "검정 가죽자켓 어때?", "베이지 니트 살까?", "마음에 안 들어, 새 옷으로 추천해줘", "나한테 어울리는 색은?", "📷 사진 보내고 '이 옷 어때?'",
     "경량패딩은 추천하지 마", "회색 코트 두께 중간으로 바꿔", "이거 좋아 (❤️ 저장)",
   ];
 
