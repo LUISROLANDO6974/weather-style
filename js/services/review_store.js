@@ -130,6 +130,19 @@
       return { filled, skipped: todo.length - filled };
     },
 
+    /** 🧪 샘플 옷을 입은 것으로 남긴 기록·추천 스냅샷 지우기 (샘플을 지울 때 — 내 체감 학습이 샘플로 오염되지 않게) */
+    async removeWithItems(idSet) {
+      const uses = (r) => ["top_id", "bottom_id", "outer_id", "shoes_id", "dress_id"].some((k) => r && r[k] && idSet.has(r[k]))
+        || Object.keys(r || {}).some((k) => k.endsWith("_id") && idSet.has(r[k]));
+      const before = this.reviews.length;
+      this.reviews = this.reviews.filter((r) => !uses(r));
+      let snaps = 0;
+      for (const [d, sn] of Object.entries(this.snapshots)) if (uses(sn)) { delete this.snapshots[d]; snaps++; }
+      const n = before - this.reviews.length;
+      if (n || snaps) await this._save();
+      return n;
+    },
+
     async removeReview(date, slot) {
       this.reviews = this.reviews.filter((r) => !(r.date === date && F.slotOf(r) === slot));
       await this._save();

@@ -71,6 +71,14 @@
     const h2 = state().history; h2.push({ role, text: String(text).slice(0, 300) }); if (h2.length > 40) h2.splice(0, h2.length - 40);
     clearTimeout(saveTimer); saveTimer = setTimeout(saveLog, 300);      // 사진·버튼으로 이어진 대화도 저장
   };
+  /** 옷장이 비었을 때 — 막다른 말 대신 바로 할 수 있는 버튼 */
+  function emptyWardrobe() {
+    const all = store().items.length;
+    say(all ? "옷이 모두 '🚫 안 입는 옷'으로 빠져 있어요. '🪞 스타일 진단' 탭에서 다시 넣어 주세요." : "아직 옷장이 비어 있어요. 내 옷을 넣거나, 샘플 옷장으로 먼저 둘러보세요.");
+    if (!all) push("bot", h("div", { class: "row" },
+      button("🧪 샘플 옷장으로 둘러보기", () => views.addSample().then(() => send("오늘 뭐 입지?")), { small: true, kind: "primary" }),
+      button("📷 내 옷 사진 넣기", () => app().selectTab("wardrobe"), { small: true })));
+  }
   const say = (text) => { remember("bot", text); return push("bot", rich(text, "p")); };
   /** 누르면 그 말을 보낸 것처럼 */
   const chips = (list) => h("div", { class: "chips" }, list.filter(Boolean).map((t) => h("button", { type: "button", class: "chip-btn", onclick: () => send(t) }, t)));
@@ -116,7 +124,7 @@
     const st = state();
     const all = store().items;
     const items = prefs().usableItems(all);
-    if (!items.length) { say("옷장이 비어 있어요. '👕 내 옷장 관리'에서 옷을 먼저 등록해 주세요."); return; }
+    if (!items.length) { emptyWardrobe(); return; }
     const last = p.followUp ? st.last : null;
     const day = p.day ?? (st.last ? st.last.day : 0);
     if (day > 10) { say("예보는 10일 뒤까지만 있어요."); return; }
@@ -233,7 +241,7 @@
 
   async function diagnoseAnswer() {
     const items = prefs().usableItems();
-    if (!items.length) { say("옷장이 비어 있어요."); return; }
+    if (!items.length) { emptyWardrobe(); return; }
     const d = I().diagnose(items, { model: myModel(), occasions: prefs().data.focus_occasions });
     const weak = Object.entries(d.ready.byOcc).sort((a, b) => a[1].value - b[1].value)[0];
     push("bot",
@@ -249,7 +257,7 @@
 
   async function buyAnswer() {
     const items = prefs().usableItems();
-    if (!items.length) { say("옷장이 비어 있어요."); return; }
+    if (!items.length) { emptyWardrobe(); return; }
     const wait = push("bot", WS.ui.spinner("옷장에 가상의 옷을 하나씩 넣어 보는 중… (몇 초)"));
     await new Promise((r) => setTimeout(r, 30));
     const focus = prefs().data.focus_occasions;
@@ -392,7 +400,7 @@
   async function upgradeAnswer(p) {
     const st = state();
     const items = prefs().usableItems();
-    if (!items.length) { say("옷장이 비어 있어요. '👕 내 옷장 관리'에서 옷을 먼저 등록해 주세요."); return; }
+    if (!items.length) { emptyWardrobe(); return; }
     const last = st.last;
     const day = p.day ?? (last ? last.day : 0);
     const occasion = p.occasion || (last ? last.occasion : app().ui.todayOccasion) || "데일리";
@@ -936,6 +944,9 @@
         rich(`안녕하세요! 옷장 **${n}벌**을 아는 나만의 스타일리스트예요. 살까 고민되는 옷은 📷 사진이나 '네이비 로퍼 어때?'처럼 물어보세요.` +
           (model.ready ? ` 착용 기록 ${model.n}개로 배운 내 체감(${K().deltaText(model.delta)})도 반영해요.` : ""), "p"),
         chips(["네이비 로퍼 어때?", "오늘 뭐 입지?", "내일 출근룩 추천해줘", "뭐 사면 좋을까?", "나한테 어울리는 색은?", "도움말"]));
+      if (!n) push("bot", caption("옷장이 비어 있으면 코디는 못 짜요. 먼저 둘러보려면:"), h("div", { class: "row" },
+        button("🧪 샘플 옷장으로 둘러보기", () => views.addSample().then(() => send("오늘 뭐 입지?")), { small: true, kind: "primary" }),
+        button("📷 내 옷 사진 넣기", () => app().selectTab("wardrobe"), { small: true })));
     }
     if (fresh && !st.restoreTried) { st.restoreTried = true; restoreLog(); }
     listEl.append(...st.messages);

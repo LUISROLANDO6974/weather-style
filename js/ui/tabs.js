@@ -300,21 +300,78 @@
       del);
   }
 
+  /**
+   * 등록된 옷 — 휴대폰에서도 한눈에: 작은 사진 격자 + 종류 칩 + 검색, 누르면 그 옷만 펼쳐서 고치기
+   * (검색·칩은 화면을 다시 그리지 않고 숨기기만 해서 입력 중 글자가 사라지지 않음)
+   */
   function wardrobeList() {
-    const items = store().items;
-    const out = [h("h3", {}, `📦 등록된 옷 ${items.length}개`)];
-    if (!items.length) { out.push(h("p", {}, "아직 등록된 옷이 없습니다.")); return out; }
-    const grouped = Object.fromEntries(C.CATEGORY_ORDER.map((c) => [c, []]));
-    for (const it of items) (grouped[it.category] || grouped["기타"]).push(it);
-    for (const [cat, list] of Object.entries(grouped)) {
-      if (!list.length) continue;
-      out.push(h("h4", {}, `${C.ROLE_ICONS[cat]} ${cat} · ${list.length}개`), h("div", { class: "grid grid-3" }, list.map(itemCard)));
+    const items = store().items, ui = app().ui;
+    const out = [h("h3", { id: "my-clothes" }, `📦 등록된 옷 ${items.length}개`)];
+    if (!items.length) {
+      out.push(h("p", {}, "아직 등록된 옷이 없습니다. 위에서 사진을 넣거나, 먼저 샘플로 둘러보세요."),
+        h("div", { class: "row" }, button("🧪 샘플 옷장으로 둘러보기", () => views.addSample(), { small: true })));
+      return out;
     }
+    const colorOf = (it) => C.COLOR_NAME_KO[WS.core.shopping.colorKey(it)] || "";
+    const skipped = (it) => WS.services.prefs.isSkipped(it.id);
+    const cats = C.CATEGORY_ORDER.filter((c) => items.some((it) => (it.category || "기타") === c));
+    const filter = { cat: cats.includes(ui.wardrobeCat) ? ui.wardrobeCat : "전체", q: ui.wardrobeQuery || "" };
+    const editing = items.find((it) => it.id === ui.wardrobeEdit) || null;
+
+    const catIdx = (it) => { const i = C.CATEGORY_ORDER.indexOf(it.category || "기타"); return i < 0 ? 99 : i; };
+    const ordered = items.map((it, i) => [it, i]).sort((a, b) => catIdx(a[0]) - catIdx(b[0]) || a[1] - b[1]).map(([it]) => it);
+    const tiles = ordered.map((it) => {
+      const label = `${colorOf(it)} ${it.type}`;
+      const tile = h("button", { type: "button", class: `ward-tile${editing && editing.id === it.id ? " on" : ""}${skipped(it) ? " skipped" : ""}`,
+        title: `${label} · ${it.thickness} — 눌러서 고치기`,
+        onclick: () => { ui.wardrobeEdit = editing && editing.id === it.id ? null : it.id; app().refresh().then(() => {
+          const ed = document.querySelector(".ward-editor"); if (ed) ed.scrollIntoView({ block: "start", behavior: "smooth" }); }); } },
+        views.itemImage(it, "", "sm"),
+        h("span", { class: "ward-name" }, label),
+        h("span", { class: "ward-sub" }, `${it.thickness}${skipped(it) ? " · 🚫" : ""}${(it.type_score || 1) < 0.35 ? " · ❓" : ""}`));
+      tile._it = it;
+      return tile;
+    });
+    const empty = h("p", { class: "caption", hidden: true }, "찾는 옷이 없어요.");
+    const count = h("span", { class: "caption" }, "");
+    const apply = () => {
+      const q = filter.q.trim().toLowerCase();
+      let n = 0;
+      for (const t of tiles) {
+        const it = t._it;
+        const hay = `${colorOf(it)} ${it.type} ${it.thickness} ${it.category} ${it.purchase_note || ""} ${it.filename || ""}`.toLowerCase();
+        const show = (filter.cat === "전체" || (it.category || "기타") === filter.cat) && (!q || q.split(/\s+/).every((w) => hay.includes(w)));
+        t.hidden = !show; if (show) n++;
+      }
+      empty.hidden = n > 0;
+      count.textContent = `${n}벌 보는 중`;
+      chipRow.querySelectorAll(".chip-btn").forEach((b) => b.classList.toggle("on", b.dataset.cat === filter.cat));
+    };
+    const chipRow = h("div", { class: "chips ward-cats" }, ["전체", ...cats].map((c) => h("button", {
+      type: "button", class: "chip-btn", "data-cat": c,
+      onclick: () => { filter.cat = ui.wardrobeCat = c; apply(); },
+    }, c === "전체" ? `전체 ${items.length}` : `${C.ROLE_ICONS[c]} ${c} ${items.filter((it) => (it.category || "기타") === c).length}`)));
+    const search = h("input", { type: "search", class: "ward-search", placeholder: "검색: 네이비, 패딩, 두꺼움, 무신사 …", value: filter.q, "aria-label": "옷 검색",
+      oninput: (e) => { filter.q = ui.wardrobeQuery = e.target.value; apply(); } });
+    const unsure = items.filter((it) => (it.type_score || 1) < 0.35).length;
+    out.push(h("div", { class: "ward-tools" }, chipRow, h("div", { class: "row" }, search, count)),
+      unsure ? caption(`❓ 표시 ${unsure}벌은 AI가 종류를 자신 없어 했어요 — 눌러서 맞는지 확인해 주세요.`) : null);
+    if (editing) {
+      out.push(h("div", { class: "ward-editor" },
+        h("div", { class: "row ward-editor-head" }, h("b", {}, `✏️ ${colorOf(editing)} ${editing.type} 고치기`),
+          button("닫기", () => { ui.wardrobeEdit = null; app().refresh(); }, { small: true })),
+        itemCard(editing)));
+    }
+    out.push(h("div", { class: "ward-grid" }, tiles), empty);
+    apply();
     return out;
   }
 
   T.wardrobe = async (root) => {
-    render(root, uploadSection(), WS.ui.splitSection(), views.driveWardrobeSection(), backupSection(), ...wardrobeList());
+    const n = store().items.length;
+    const jump = n ? h("div", { class: "row ward-jump" },
+      h("a", { href: "#my-clothes", class: "btn btn-secondary btn-sm", onclick: (e) => { e.preventDefault(); document.getElementById("my-clothes").scrollIntoView({ behavior: "smooth" }); } }, `📦 내 옷 ${n}벌 보기·고치기 ↓`)) : null;
+    render(root, jump, uploadSection(), WS.ui.splitSection(), views.driveWardrobeSection(), backupSection(), ...wardrobeList());
   };
 
   // ===================================================================

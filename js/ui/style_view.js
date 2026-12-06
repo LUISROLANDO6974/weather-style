@@ -360,7 +360,7 @@
     const all = store().items;
     const items = prefs().usableItems(all);
     if (!all.length) {
-      render(root, alert("info", "옷장이 비어 있어요. '👕 내 옷장 관리'에서 옷을 등록하면 진단해 드려요."));
+      render(root, alert("info", "옷장이 비어 있어요. 옷을 넣으면 색·성향·상황별 준비도와 살 옷 순위를 보여 드려요."), WS.ui.views.welcomeCard());
       return;
     }
     const focus = prefs().data.focus_occasions;

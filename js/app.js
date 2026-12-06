@@ -41,7 +41,8 @@
         tmp.replaceChildren(alert("error", `화면을 그리는 중 오류가 났습니다: ${errText(e)}`));
       }
       if (id !== this._renderId) return;          // 더 최근에 시작한 그리기가 있으면 버림
-      panel.replaceChildren(...tmp.childNodes);
+      const banner = ["today", "chat", "style", "wardrobe", "forecast"].includes(this.ui.activeTab) && WS.ui.views.sampleBanner ? WS.ui.views.sampleBanner() : null;
+      panel.replaceChildren(...(banner ? [banner] : []), ...tmp.childNodes);
       window.scrollTo(0, scrollY);
     },
 
@@ -82,9 +83,19 @@
           h("div", { id: "panel", class: "panel" }))));
   }
 
+  /** 홈 화면 앱(PWA): https·localhost 에서만 서비스 워커 등록 (파일로 열면 건너뜀) */
+  function registerServiceWorker() {
+    if (!("serviceWorker" in navigator) || location.protocol === "file:") return;
+    navigator.serviceWorker.register("sw.js").catch((e) => console.warn("서비스 워커 등록 실패", e));
+  }
+
   async function main() {
     renderShell();
+    // 홈 화면 바로가기(?tab=chat) 로 열면 그 탭부터
+    const want = new URLSearchParams(location.search).get("tab");
+    if (want && TAB_DEFS.some((t) => t.key === want)) app.ui.activeTab = want;
     if (!TAB_DEFS.some((t) => t.key === app.ui.activeTab)) app.ui.activeTab = "today";
+    registerServiceWorker();
     try {
       await WS.services.wardrobe.init();
     } catch (e) {

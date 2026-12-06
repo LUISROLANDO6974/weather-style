@@ -80,7 +80,8 @@
     const sidos = W().sidoOptions();
     return h("div", {},
       select(sidos, s.sido, (v) => update({ sido: v, sigungu: W().sigunguOptions(v)[0] }), { label: "시/도", id: "sel-sido" }),
-      select(W().sigunguOptions(s.sido), s.sigungu, (v) => update({ sigungu: v }), { label: "시/군/구", id: "sel-sigungu" }));
+      select(W().sigunguOptions(s.sido), s.sigungu, (v) => update({ sigungu: v }), { label: "시/군/구", id: "sel-sigungu" }),
+      button("📍 내 위치로", () => WS.ui.views.useMyLocation(), { small: true }));
   }
 
   function recInputs(s) {
@@ -125,6 +126,7 @@
       caption("🌐 날씨 데이터: Open-Meteo · 인증키 없이 자동 연결"),
       regionInputs(s), h("hr", {}), recInputs(s), h("hr", {}), aiInputs(s), h("hr", {}),
       caption("💡 설정은 바뀔 때마다 자동으로 저장됩니다."),
+      WS.ui.views.installButton ? WS.ui.views.installButton() : null,
       button("🗑️ 설정 초기화", async () => {
         Object.assign(app().settings, await WS.services.settings.clear());
         await WS.services.settings.save(app().settings);

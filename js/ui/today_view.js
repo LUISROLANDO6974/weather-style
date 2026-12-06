@@ -77,7 +77,7 @@
       else WS.services.cutout.get(item).then(apply);
     } else onCutout(item, null);
     return h("div", { class: `piece piece-${AREA[role]}` },
-      store().imageUrl(item.id) ? img : h("div", { class: "piece-missing" }, item.type),
+      store().imageUrl(item.id) ? img : views.swatchImage(item),
       h("span", { class: "tag", title: `${item.type} · ${thicknessText(item)} · 보온력 ${c2(clo)} clo` },
         h("b", {}, c2(clo)), " clo", h("small", {}, `${item.type} · ${thicknessText(item)}`)));
   }
@@ -339,7 +339,7 @@
         alert("warn", `날씨를 받지 못했어요 (${errText(e)}). 대신 **${m}월 평년 기온(아침 ${lo}° · 낮 ${hi}°)**으로 골랐어요. 인터넷이 되면 '다시 불러오기'를 눌러 주세요.`),
         button("🔄 다시 불러오기", () => app().refresh()),
         wardrobe.length ? lookSection(wardrobe, fake, slots, [], 0, 2, info, { offline: true })
-          : alert("info", "👉 아직 등록된 옷이 없어요. 위쪽 **'👕 내 옷장 관리'** 탭에서 사진을 넣어 보세요."));
+          : views.welcomeCard());
       return;
     }
     let hourly = null;
@@ -361,7 +361,8 @@
       hidden ? caption(`🚫 안 입는 옷 ${hidden}벌은 빼고 골라요 ('🪞 스타일 진단' 탭에서 바꿀 수 있어요).`) : null,
       weatherBand(s, current, theme, client, extras),
       wardrobe.length ? lookSection(wardrobe, current, slots, series, rainProb, wind, info) : h("div", {},
-        alert("info", "👉 아직 등록된 옷이 없어요. 위쪽 **'👕 내 옷장 관리'** 탭에서 사진을 넣어 보세요. 옷장이 비어 있어도 아래에 일반적인 코디를 보여 드려요."),
+        store().items.length ? alert("info", "👉 옷이 모두 '🚫 안 입는 옷'으로 빠져 있어요. '🪞 스타일 진단' 탭에서 다시 넣어 주세요.") : views.welcomeCard(),
+        h("h3", {}, "옷장이 비어 있을 때의 일반 코디"),
         views.textRecommendation(temp, rainProb, wind)));
   };
 })();

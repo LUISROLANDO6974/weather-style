@@ -148,6 +148,28 @@
     })));
     if (day[f.LEGACY_SLOT]) box.append(caption(`📅 시간대 없이 남긴 예전 기록: ${verdictLabel(day[f.LEGACY_SLOT].verdict)}`));
 
+    // ⚡ 바쁜 날: 지나간 빈 칸을 한 번에 (칸마다 그 시각 날씨 · 그 시각 겉옷 계획으로 저장)
+    const openSlots = f.SLOT_KEYS.filter((k) => !day[k] && !isFutureSlot(date, k));
+    if (openSlots.length >= 2) {
+      const saveAll = async (verdict) => {
+        let n = 0;
+        for (const k of openSlots) {
+          try {
+            const weather = await evalWeather(date, k, current, loc);
+            const outerOn = outerName ? (planOuter && planOuter[k] !== undefined ? planOuter[k] : true) : null;
+            await s.addReview(date, k, verdict, { followed: ui.reviewFollowed, note: "하루 한 번에 기록", weather, outerOn });
+            n++;
+          } catch (e) { toast(`${f.slotLabel(k)} 기록 실패: ${errText(e)}`); }
+        }
+        if (n) toast(`${shortDate(date)} ${n}칸을 '${verdictLabel(verdict)}'로 기록했어요.`);
+        app().refresh();
+      };
+      box.append(h("div", { class: "quick-day" },
+        h("p", { class: "label" }, `⚡ 바빴다면 한 번에 — 지나간 빈 칸 ${openSlots.map((k) => f.slotLabel(k).split(" ")[1]).join("·")}`),
+        h("div", { class: "row" }, f.VERDICT_KEYS.map((k) => button(`대체로 ${verdictLabel(k)}`, () => saveAll(k), { small: true }))),
+        caption("칸마다 그 시각의 날씨로 저장돼요. 아침엔 춥고 낮엔 더웠다면 아래에서 칸을 골라 따로 눌러 주세요.")));
+    }
+
     if (future) {
       box.append(alert("info", `${f.slotLabel(slot)} 시간이 아직 아니에요. 그때 입어 본 느낌으로 눌러 주세요.`));
     } else {

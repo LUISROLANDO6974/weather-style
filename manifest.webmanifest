@@ -1,0 +1,21 @@
+{
+  "name": "옷장 × 날씨 스타일링",
+  "short_name": "옷장날씨",
+  "description": "내 옷장과 아침·점심·저녁 날씨로 오늘 코디를 골라 주는 스타일리스트",
+  "lang": "ko",
+  "start_url": "./index.html?source=home",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#eceeeb",
+  "theme_color": "#2c4a86",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "오늘 코디", "url": "./index.html?tab=today", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "스타일리스트에게 묻기", "url": "./index.html?tab=chat", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}

@@ -41,10 +41,20 @@
     role === "신발" ? `${item.type} · ${W().shoeSeasonText(item.thickness)}` : `${item.type} · ${item.thickness}`;
 
   /** 옷 사진 (없으면 글자) */
+  /** 사진이 없는 옷(체험용 샘플·사진 못 받은 옷)은 그 옷 색 바탕 + 종류 그림으로 */
+  views.swatchImage = (item) => {
+    const hex = /^#[0-9a-f]{6}$/i.test(item.color || "") ? item.color : "#cfcfcf";
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    const dark = 0.299 * r + 0.587 * g + 0.114 * b < 140;
+    const name = C.COLOR_NAME_KO[WS.core.shopping.colorKey(item)] || "";
+    return h("div", { class: `img-missing swatch-img${dark ? " dark" : ""}`, style: { background: hex }, role: "img", "aria-label": `${name} ${item.type} (사진 없음)` },
+      h("span", { class: "swatch-emoji" }, C.ROLE_ICONS[item.category] || "👕"), h("span", { class: "swatch-name" }, `${name} ${item.type}`));
+  };
+
   views.itemImage = (item, label, size = "md") => {
     const url = WS.services.wardrobe.imageUrl(item.id);
     return h("figure", { class: `item-figure size-${size}` },
-      url ? h("img", { src: url, alt: label, loading: "lazy" }) : h("div", { class: "img-missing" }, "사진 없음"),
+      url ? h("img", { src: url, alt: label, loading: "lazy" }) : views.swatchImage(item),
       h("figcaption", {}, label));
   };
 
@@ -149,4 +159,123 @@
 
   // 👤 AI 모델 착장샷은 뺐습니다 — 생성 이미지의 화질이 낮고 실제 옷 색과 달라서.
   //    대신 '오늘 코디' 탭의 코디 보드가 실제 옷 사진(배경을 지운 사본)으로 보여줍니다. (ui/today_view.js)
+})();
+
+/* =====================================================================
+ * v4.8 — 처음 온 사람 안내 · 체험용 샘플 옷장 · 📍 내 위치 · 📲 홈 화면에 설치
+ * ===================================================================== */
+(function () {
+  "use strict";
+  const { h, rich, caption, button, toast, errText } = WS.ui;
+  const views = WS.ui.views;
+  const app = () => WS.app;
+  const store = () => WS.services.wardrobe;
+  const S = () => WS.core.sample;
+
+  /** 📍 브라우저 위치 → 가장 가까운 시·군·구로 설정 */
+  views.useMyLocation = () => new Promise((resolve) => {
+    if (!navigator.geolocation) { toast("이 브라우저는 위치를 알려 주지 않아요. ⚙️ 설정에서 지역을 골라 주세요."); resolve(false); return; }
+    toast("📍 위치 확인 중…");
+    navigator.geolocation.getCurrentPosition(async (pos) => {
+      const r = WS.core.weather.nearestRegion(pos.coords.latitude, pos.coords.longitude);
+      if (!r || r.km > 80) { toast("가까운 등록 지역을 찾지 못했어요 (국내만 지원). ⚙️ 설정에서 골라 주세요."); resolve(false); return; }
+      Object.assign(app().settings, { sido: r.sido, sigungu: r.sigungu });
+      try { await WS.services.settings.save(app().settings); } catch (e) { /* 화면엔 바로 반영 */ }
+      toast(`📍 ${r.sido} ${r.sigungu}(으)로 바꿨어요.`);
+      app().ui.advice = {};
+      await app().refresh();
+      resolve(true);
+    }, (err) => {
+      toast(err && err.code === 1 ? "위치 권한이 꺼져 있어요. ⚙️ 설정에서 지역을 직접 골라 주세요." : "위치를 알아내지 못했어요. ⚙️ 설정에서 골라 주세요.");
+      resolve(false);
+    }, { enableHighAccuracy: false, timeout: 10000, maximumAge: 3600000 });
+  });
+
+  const openSettings = () => {
+    app().ui.sidebarOpen = true;
+    app().refresh().then(() => { const el = document.getElementById("sel-sido") || document.querySelector(".sidebar-details"); if (el) el.scrollIntoView({ block: "center", behavior: "smooth" }); });
+  };
+
+  /** 🧪 샘플 옷장 넣기 / 빼기 */
+  views.addSample = async () => {
+    const have = new Set(store().items.map((it) => it.id));
+    const add = S().build(WS.services.images.localIsoSeconds()).filter((it) => !have.has(it.id));
+    store().items.push(...add);
+    await store().save();
+    app().ui.gap = null; app().ui.diag = null;
+    toast(`🧪 샘플 옷 ${add.length}벌을 넣었어요. 언제든 한 번에 지울 수 있어요.`);
+    await app().refresh();
+  };
+  views.removeSample = async () => {
+    const ids = new Set(store().items.filter(S().isSample).map((it) => it.id));
+    if (!ids.size) return;
+    await store().deleteItems(ids);
+    let recs = 0;
+    try { recs = await WS.services.reviews.removeWithItems(ids); } catch (e) { /* 기록은 그대로 */ }
+    app().ui.gap = null; app().ui.diag = null;
+    // 샘플 옷 이야기였던 대화도 함께 비움 (지운 옷을 가리키지 않게)
+    const chat = WS.app.ui.chat;
+    if (chat) { chat.last = null; chat.messages = []; chat.history = []; }
+    try { localStorage.removeItem("ws_chat_log_v1"); } catch (e) { /* 무시 */ }
+    toast(`샘플 옷 ${ids.size}벌${recs ? `과 샘플로 남긴 기록 ${recs}개` : ""}를 지웠어요.`);
+    await app().refresh();
+  };
+
+  function importButton(label = "📂 다른 기기에서 쓰던 옷장 불러오기") {
+    const input = h("input", { type: "file", accept: "application/json,.json", class: "visually-hidden", onchange: async (e) => {
+      const f = e.target.files[0]; e.target.value = "";
+      if (!f) return;
+      try { const r = await store().importBackup(f); toast(`불러오기 완료: 옷 ${r.added}벌`); await app().reloadForStorage(); }
+      catch (err) { toast(`불러오기 실패: ${errText(err)}`); }
+    } });
+    return h("label", { class: "btn btn-secondary" }, input, label);
+  }
+
+  /** 👋 옷장이 비었을 때: 3단계 안내 */
+  views.welcomeCard = () => {
+    const s = app().settings;
+    return h("section", { class: "welcome" },
+      h("h3", {}, "👋 처음이세요? 3단계면 바로 써요"),
+      h("ol", { class: "welcome-steps" },
+        h("li", {}, h("b", {}, "지역 "), h("span", { class: "welcome-now" }, `지금: ${s.sido} ${s.sigungu}`),
+          h("div", { class: "row" }, button("📍 내 위치로", () => views.useMyLocation(), { small: true }), button("다른 지역 고르기", openSettings, { small: true }))),
+        h("li", {}, h("b", {}, "옷 넣기 "), caption("쇼핑몰 상품 사진이나 직접 찍은 사진을 넣으면 AI가 종류·두께·색을 알아서 채워요."),
+          h("div", { class: "row" },
+            button("📷 내 옷 사진 넣기", () => app().selectTab("wardrobe"), { kind: "primary", small: true }),
+            button("🧪 샘플 옷장으로 먼저 둘러보기", () => views.addSample(), { small: true }),
+            importButton())),
+        h("li", {}, h("b", {}, "매일 "), caption("아침엔 '🌤️ 오늘 코디'만 열면 돼요. 저녁에 '오늘 하루 어땠나요?'를 한 번 누르면 내가 추위를 타는지 더위를 타는지 배워서 다음 추천이 맞춰져요."))),
+      views.installButton());
+  };
+
+  /** 🧪 샘플 옷장을 보고 있다는 띠 */
+  views.sampleBanner = () => {
+    const n = S().count(store().items);
+    if (!n) return null;
+    const mine = store().items.length - n;
+    return h("div", { class: "sample-banner" },
+      h("span", {}, `🧪 체험용 샘플 옷 ${n}벌${mine ? `(+ 내 옷 ${mine}벌)` : ""}로 보고 있어요 — 사진 대신 색으로 보여요.`),
+      button("샘플 지우기", () => views.removeSample(), { small: true }));
+  };
+
+  // ---------------------------------------------------------------- 📲 홈 화면에 설치 (PWA)
+  let deferred = null;
+  window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); deferred = e; document.querySelectorAll(".install-btn").forEach((b) => { b.hidden = false; }); });
+  window.addEventListener("appinstalled", () => { deferred = null; document.querySelectorAll(".install-row").forEach((b) => b.remove()); toast("📲 홈 화면에 설치했어요."); });
+  const standalone = () => (window.matchMedia && matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true;
+  const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent || "");
+
+  /** 설치 버튼 (설치할 수 없는 환경이면 방법 안내만) */
+  views.installButton = () => {
+    if (standalone() || location.protocol === "file:") return null;
+    const btn = h("button", { type: "button", class: "btn btn-secondary btn-sm install-btn", hidden: !deferred, onclick: async () => {
+      if (!deferred) return;
+      deferred.prompt();
+      try { await deferred.userChoice; } catch (e) { /* 닫음 */ }
+      deferred = null; btn.hidden = true;
+    } }, "📲 홈 화면에 앱으로 설치");
+    const how = isIOS() ? "아이폰: 사파리 아래 공유 버튼(□↑) → '홈 화면에 추가'"
+      : "안드로이드 크롬: 오른쪽 위 ⋮ → '홈 화면에 추가' / '앱 설치'";
+    return h("div", { class: "row install-row" }, btn, caption(`📲 아침마다 열기 쉽게 홈 화면에 아이콘을 두세요. ${how}`));
+  };
 })();

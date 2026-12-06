@@ -556,3 +556,45 @@ input[type="range"] { width: 100%; }
 @keyframes mic-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(229, 72, 77, 0.45); } 50% { box-shadow: 0 0 0 6px rgba(229, 72, 77, 0); } }
 @media (max-width: 480px) { .chat-form { gap: 0.35rem; } .mic-btn, .chat-photo-btn { padding: 0.4rem 0.55rem; } }
 @media (prefers-reduced-motion: reduce) { .mic-btn.recording { animation: none; } }
+
+/* ---- v4.8 사용자 관점 보완 ---- */
+.swatch-img { flex-direction: column; gap: 0.25rem; color: #2b2b2b; text-align: center; padding: 0.3rem; }
+.swatch-img.dark { color: #f4f4f4; }
+.swatch-emoji { font-size: 1.6rem; line-height: 1; }
+.swatch-name { font-size: 0.72rem; font-weight: 600; opacity: 0.85; }
+.size-sm .swatch-emoji { font-size: 1.3rem; }
+.ward-jump { margin-bottom: 0.4rem; }
+.ward-tools { position: sticky; top: 0; z-index: 3; background: var(--bg); padding: 0.4rem 0; border-bottom: 1px solid var(--line); margin-bottom: 0.6rem; }
+.ward-tools .chips { margin: 0 0 0.4rem; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.ward-tools .chip-btn { white-space: nowrap; }
+.ward-search { flex: 1; min-width: 0; font: inherit; padding: 0.45rem 0.7rem; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); }
+.ward-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 0.55rem; }
+.ward-tile { display: flex; flex-direction: column; gap: 0.15rem; text-align: left; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 0.35rem; cursor: pointer; }
+.ward-tile[hidden] { display: none; }
+.ward-tile:hover, .ward-tile:focus-visible { border-color: var(--accent); }
+.ward-tile.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.ward-tile.skipped { opacity: 0.55; }
+.ward-tile .item-figure figcaption { display: none; }
+.ward-tile .item-figure img, .ward-tile .img-missing { border: 0; }
+.ward-name { font-size: 0.8rem; font-weight: 600; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ward-sub { font-size: 0.72rem; color: var(--muted); }
+.ward-editor { border: 2px solid var(--accent); border-radius: 12px; padding: 0.6rem; margin-bottom: 0.8rem; background: var(--surface); scroll-margin-top: 6rem; }
+.ward-editor-head { justify-content: space-between; align-items: center; margin-bottom: 0.4rem; }
+.ward-editor .item-card { border: 0; padding: 0; box-shadow: none; }
+.ward-editor .item-figure { max-width: 220px; }
+@media (max-width: 480px) { .ward-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.4rem; } }
+.welcome { border: 1px solid var(--line); border-radius: 14px; padding: 0.9rem 1rem; background: linear-gradient(180deg, #f4f8f2, var(--surface)); margin: 0.6rem 0 1rem; }
+.welcome h3 { margin: 0 0 0.4rem; }
+.welcome-steps { margin: 0; padding-left: 1.3rem; display: grid; gap: 0.7rem; }
+.welcome-steps li::marker { font-weight: 700; color: var(--accent); }
+.welcome-steps .row { margin-top: 0.35rem; flex-wrap: wrap; gap: 0.4rem; }
+.welcome-now { color: var(--muted); font-size: 0.9rem; }
+.sample-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem; padding: 0.5rem 0.75rem; margin-bottom: 0.7rem; border-radius: 10px; background: #fff7e0; border: 1px solid #f0d98a; font-size: 0.88rem; }
+.install-row { margin-top: 0.7rem; align-items: center; flex-wrap: wrap; gap: 0.4rem; }
+.install-row .caption { margin: 0; }
+.quick-day { border: 1px dashed var(--line); border-radius: 10px; padding: 0.5rem 0.65rem; margin: 0.6rem 0; background: var(--surface-2); }
+.quick-day .label { margin: 0 0 0.3rem; }
+.quick-day .row { flex-wrap: wrap; gap: 0.35rem; }
+.piece .swatch-img { width: 78%; height: 82%; aspect-ratio: auto; border-radius: 14px; border: 1px solid rgba(29, 36, 40, 0.12); box-shadow: 0 8px 18px rgba(29, 36, 40, 0.14); }
+.piece .swatch-emoji { font-size: 2rem; }
+.piece .swatch-name { font-size: 0.8rem; }

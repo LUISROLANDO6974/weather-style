@@ -134,7 +134,21 @@
     return { sido: row[0], sigungu: row[1], lat: row[2], lon: row[3] };
   }
 
+  /** 위도·경도에서 가장 가까운 등록 지역 (📍 내 위치로) — 대략 거리(km)도 함께 */
+  function nearestRegion(lat, lon) {
+    const rad = (d) => (d * Math.PI) / 180;
+    let best = null;
+    for (const [sido, sigungu, la, lo] of C.REGIONS_DATA) {
+      const dLat = rad(la - lat), dLon = rad(lo - lon);
+      const a = Math.sin(dLat / 2) ** 2 + Math.cos(rad(lat)) * Math.cos(rad(la)) * Math.sin(dLon / 2) ** 2;
+      const km = 6371 * 2 * Math.asin(Math.min(1, Math.sqrt(a)));
+      if (!best || km < best.km) best = { sido, sigungu, lat: la, lon: lo, km: Math.round(km * 10) / 10 };
+    }
+    return best;
+  }
+
   WS.core.weather = {
+    nearestRegion,
     THIN, MEDIUM, THICK, THICKNESS_ORDER, isMissing,
     estimateMissingTemps, thicknessForTemp, isAdjacentThickness, dressFitsTemp, seasonForTemp,
     categoryOf, isShoeType, shoeSeasonText, thicknessOptionText,

@@ -204,3 +204,36 @@ test("추천 가산점: 같은 조건이면 잘 받는 색 상의가 뽑힌다",
   assert.strictEqual(K.pickComfortOutfit(items, { slots, occasion: "데일리", bonus: bonusFor("봄 웜") }).outfit["상의"].id, "t2");
   assert.strictEqual(K.pickComfortOutfit(items, { slots, occasion: "데일리", bonus: bonusFor("겨울 쿨") }).outfit["상의"].id, "t1");
 });
+
+// ---------------------------------------------------------------- v4.8 처음 온 사람
+test("📍 내 위치: 좌표에서 가장 가까운 시·군·구 (창원·서울 종로)", () => {
+  const W2 = WS.core.weather;
+  const a = W2.nearestRegion(35.2281, 128.6811);
+  assert.deepStrictEqual([a.sido, a.sigungu], ["경상남도", "창원시"]);
+  assert.ok(a.km < 5);
+  const b = W2.nearestRegion(37.5729, 126.9794);
+  assert.deepStrictEqual([b.sido, b.sigungu], ["서울특별시", "종로구"]);
+  assert.ok(W2.nearestRegion(48.85, 2.35).km > 80);            // 파리 → 너무 멂 (화면에서 거절)
+});
+
+test("🧪 샘플 옷장: 사계절 18벌 · 모두 등록된 종류 · 이름과 색이 맞고 · 샘플만 골라 지울 수 있다", () => {
+  const S = WS.core.sample, C = WS.constants;
+  const items = S.build();
+  assert.strictEqual(items.length, 18);
+  assert.strictEqual(new Set(items.map((x) => x.id)).size, 18);
+  for (const it of items) {
+    assert.ok(C.CLOTHING_TYPES[it.type], it.type);
+    assert.ok(it.filename.startsWith(`${C.COLOR_NAME_KO[WS.core.shopping.colorKey(it)]} ${it.type}`), it.filename);
+    assert.ok(S.isSample(it));
+  }
+  for (const cat of ["상의", "하의", "겉옷", "신발"]) assert.ok(items.filter((x) => x.category === cat).length >= 4, cat);
+  assert.strictEqual(S.isSample({ id: "a7e7596b3363" }), false);
+  assert.strictEqual(S.count([...items, { id: "x1" }]), 18);
+  // 겨울 아침 −2° · 여름 낮 29° 모두 코디가 나온다
+  const K = WS.core.comfort;
+  const winter = K.pickComfortOutfit(items, { slots: [{ key: "아침", feels: -2 }, { key: "점심", feels: 4 }, { key: "저녁", feels: 1 }], occasion: "출근" });
+  assert.ok(["패딩", "코트"].includes(winter.outfit["겉옷"].type) && winter.outfit["겉옷"].thickness === "두꺼움");
+  const summer = K.pickComfortOutfit(items, { slots: [{ key: "아침", feels: 24 }, { key: "점심", feels: 29 }, { key: "저녁", feels: 26 }], occasion: "데일리" });
+  assert.strictEqual(summer.outfit["상의"].type, "반팔티");
+  assert.ok(!summer.outfit["겉옷"] || summer.outfit["겉옷"].thickness === "얇음");
+});
