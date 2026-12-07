@@ -111,7 +111,7 @@
    * @param {Object[]} items  옷장 (안 입는 옷 규칙을 뺀 것 — 겹침 계산은 allItems 로)
    * @param {{allItems?:Object[], model?:Object, prefs?:Object, occasions?:string[]}} opts
    */
-  function judge(cand, items, { allItems = null, model = null, prefs = null, occasions = Object.keys(C.OCCASIONS) } = {}) {
+  function judge(cand, items, { allItems = null, model = null, prefs = null, occasions = Object.keys(C.OCCASIONS), look = null } = {}) {
     cand = { ...cand, category: cand.category || W.categoryOf(cand.type), color: cand.color || DEFAULT_COLOR, id: cand.id && !String(cand.id).startsWith("judge:") && !cand.virtual ? cand.id : "judge:candidate" };
     const owned = (allItems || items).filter((it) => it.id !== cand.id);
     const pool = items.filter((it) => it.id !== cand.id);
@@ -156,6 +156,9 @@
     const PCm = WS.core.personalColor, pcType = prefs && prefs.personal_color ? prefs.personal_color.type : null;
     const pcFit = pcType && PCm && PCm.FACE_ROLES.includes(cand.category) && !cand.colorGuessed ? PCm.colorFit(colorName, pcType) : 0;
     score += 0.6 * pcFit;
+    // 👀 AI가 사진으로 본 소재·핏·디자인·격식 (사진을 보여 줬을 때만)
+    const lookAdj = lookAdjust(look, cand, pool, occasions);
+    score += lookAdj.delta;
     if (avoided) score = Math.min(score, 2);
     score = round1(clamp(score, 0, 10));
     const verdict = avoided ? "skip" : score >= 7.5 ? "buy" : score >= 5 ? "think" : "skip";
@@ -176,6 +179,7 @@
     if (season) reasons.push(`하루 평균 ${season.lo <= -10 ? "−10° 이하" : `${season.lo}°`} ~ ${season.hi >= 32 ? "32° 이상" : `${season.hi}°`}에 맞아요${months.length ? ` — 창원에선 ${monthsText(months)}` : ""}.`);
     if (pcFit) reasons.push(pcFit > 0 ? `🎨 ${I().josa(colorName, "은", "는")} ${pcType}에 잘 받는 색이라 얼굴이 환해 보여요.` : `🎨 ${I().josa(colorName, "은", "는")} ${pcType}에겐 얼굴 가까이 두면 칙칙해 보일 수 있어요 — ${PCm.PALETTES[pcType].best.slice(0, 2).join("·")} 쪽이 더 잘 받아요.`);
     reasons.push(`색: 내 ${cand.category === "신발" ? "옷" : "다른 역할 옷"} ${colorFit.total}벌 중 ${colorFit.count}벌과 잘 맞아요${share >= 0.6 ? " (어디에나 잘 어울려요)" : share < 0.25 ? " (맞춰 입을 옷이 적어요)" : ""}.`);
+    reasons.push(...lookAdj.reasons);
 
     // 비추·고민이면 같은 역할의 더 나은 옷 (구매 추천 계산을 그 역할만)
     let better = null;
@@ -202,10 +206,97 @@
       value, season, months, monthsText: monthsText(months), occasions: occ,
       style: { ...style, fit: styleFit, mine },
       styleText: `${style.top.emoji} ${style.top.key}${style.second && style.second.share > 0.25 ? ` · ${style.second.key}` : ""} (${style.mood}) — ${styleFit === "same" ? `지금 옷장 성향(${mine.join(" + ")})과 같은 쪽이라 바로 섞어 입기 쉬워요` : `지금 옷장(${mine.join(" + ")})에 없던 쪽이라 스타일을 넓혀 줘요`}`,
-      colorFit, looks, better, avoided,
+      colorFit, looks, better, avoided, look, lookDelta: lookAdj.delta,
       musinsa: S().shopLinks(`${colorName} ${cand.type}`.trim())[0][1],
     };
   }
 
-  WS.core.judge = { judge, fromRef, itemStyle, monthsIn, monthsText, CHANGWON_MONTH_MEAN };
+  // -------------------------------------------------------------------
+  // 👀 사진을 AI(VLM)에게 보여 주고 본 것 (v4.9) — 소재·핏·디자인·격식
+  //   CLIP 은 종류·두께만 알아서, 같은 셔츠라도 옥스퍼드 셔츠인지 하와이안 셔츠인지 몰랐습니다.
+  //   AI 답은 정해진 칸만 받고(JSON), 칸마다 검사해서 앱이 아는 값만 씁니다.
+  // -------------------------------------------------------------------
+  const LOOK_DESIGNS = ["무지", "스트라이프", "체크", "로고", "그래픽", "꽃무늬", "도트", "니트 짜임", "워싱", "기타 무늬"];
+  const SEASONS = ["봄", "여름", "가을", "겨울"];
+  function lookPrompt() {
+    return "너는 패션 MD다. 사진 속 옷 한 벌(가장 크게 보이는 옷)을 보고 아래 JSON만 한국어로 출력해라. 다른 문장은 쓰지 마라.\n" +
+      `종류는 [${Object.keys(C.CLOTHING_TYPES).join(", ")}] 중 하나, 두께는 [얇음, 중간, 두꺼움] 중 하나, ` +
+      `색은 [${Object.values(C.COLOR_NAME_KO).filter((x) => x !== "기본색").join(", ")}] 중 하나, 디자인은 [${LOOK_DESIGNS.join(", ")}] 중 하나, ` +
+      "격식은 1(아주 캐주얼)~5(아주 단정) 숫자, 계절은 [봄, 여름, 가을, 겨울] 중 입기 좋은 것들.\n" +
+      '{"종류": "", "두께": "", "색": "", "소재": "예: 울/면/데님/나일론/린넨/폴리/가죽/플리스", "핏": "예: 오버핏/레귤러/슬림/와이드/크롭", ' +
+      '"디자인": "", "격식": 3, "계절": ["가을", "겨울"], "장점": "한 문장", "아쉬운점": "한 문장", "한줄평": "이 옷을 어떻게 입으면 좋은지 한 문장"}';
+  }
+
+  /** AI 답 → 검사한 값만 (모르는 값은 null) */
+  function parseLook(text) {
+    const m = String(text || "").match(/\{[\s\S]*\}/);
+    if (!m) throw new Error("JSON이 없는 응답");
+    const d = JSON.parse(m[0]);
+    if (!d || typeof d !== "object") throw new Error("JSON이 아님");
+    const str = (v, max = 80) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
+    const ko2en = Object.fromEntries(Object.entries(C.COLOR_NAME_KO).map(([en, ko]) => [ko, en]));
+    const type = str(d["종류"], 10), thick = str(d["두께"], 5), color = str(d["색"], 10), design = str(d["디자인"], 10);
+    const formal = Math.round(Number(d["격식"]));
+    const out = {
+      type: type && C.CLOTHING_TYPES[type] ? type : null,
+      thickness: ["얇음", "중간", "두꺼움"].includes(thick) ? thick : null,
+      colorKey: color && ko2en[color] && color !== "기본색" ? ko2en[color] : null,
+      material: str(d["소재"], 20), fit: str(d["핏"], 12),
+      design: design ? (LOOK_DESIGNS.find((x) => design.includes(x.replace(" 짜임", ""))) || "기타 무늬") : null,
+      formality: formal >= 1 && formal <= 5 ? formal : null,
+      seasons: Array.isArray(d["계절"]) ? SEASONS.filter((x) => d["계절"].includes(x)) : [],
+      pros: str(d["장점"], 120), cons: str(d["아쉬운점"], 120), oneLine: str(d["한줄평"], 140),
+    };
+    if (!out.type && !out.material && !out.fit && !out.design) throw new Error("필요한 칸이 비어 있는 응답");
+    return out;
+  }
+
+  const MATERIAL_NOTES = [
+    [/(울|캐시미어|모직|램스)/, "울 계열이라 보온이 좋고 고급스러워요 — 드라이나 손세탁이 필요할 수 있어요"],
+    [/린넨|마/, "린넨이라 여름에 시원하지만 구김이 잘 가요"],
+    [/(나일론|폴리|고어|방수)/, "나일론·폴리 계열이라 가볍고 비에 강해요 — 비 오는 날 입기 좋아요"],
+    [/(가죽|스웨이드|레더)/, "가죽·스웨이드는 비에 약해요 — 비 오는 날은 피하기"],
+    [/(플리스|후리스|보아)/, "플리스라 가볍고 따뜻해요 — 보풀·정전기는 조금 생겨요"],
+    [/데님/, "데님이라 튼튼하고 어디에나 맞춰 입기 쉬워요"],
+    [/(면|코튼)/, "면이라 무난하고 세탁이 쉬워요"],
+  ];
+
+  /**
+   * AI가 본 것 → 점수 조정(−1 ~ +1)과 이유
+   * @param {Object} look parseLook 결과
+   * @param {Object} cand 판정할 옷
+   * @param {Object[]} pool 내 옷장
+   * @param {string[]} occasions 주요 상황
+   */
+  function lookAdjust(look, cand, pool, occasions) {
+    if (!look) return { delta: 0, reasons: [] };
+    let delta = 0;
+    const reasons = [];
+    const formalTypes = ["셔츠", "블라우스", "슬랙스", "자켓", "코트", "트렌치코트", "구두", "로퍼"];
+    if (look.formality !== null) {
+      if (look.formality >= 4 && occasions.includes("출근")) { delta += 0.4; reasons.push(`👀 격식 ${look.formality}/5 — 출근·격식 있는 자리에도 입을 만큼 단정해요.`); }
+      else if (look.formality <= 2 && formalTypes.includes(cand.type)) { delta -= 0.3; reasons.push(`👀 격식 ${look.formality}/5 — 같은 ${cand.type}라도 캐주얼한 디자인이라 출근룩엔 덜 맞아요.`); }
+    }
+    if (look.design) {
+      const analyzed = pool.filter((it) => it.vlm && it.vlm["디자인"]);
+      const patterned = analyzed.filter((it) => !String(it.vlm["디자인"]).includes("무지")).length;
+      if (look.design === "무지") { delta += 0.3; reasons.push("👀 무지라 내 옷 어디에나 맞춰 입기 쉬워요."); }
+      else if (analyzed.length >= 5 && patterned / analyzed.length >= 0.4) { delta -= 0.4; reasons.push(`👀 ${look.design} — 내 옷장에 무늬 있는 옷이 이미 많아서(${patterned}벌) 맞춰 입기 어려워질 수 있어요.`); }
+      else { reasons.push(`👀 ${look.design} — 포인트가 되는 옷이에요. 함께 입는 옷은 무지로 맞추면 좋아요.`); }
+    }
+    if (look.fit) {
+      const fits = pool.map((it) => it.vlm && it.vlm["핏"]).filter(Boolean);
+      const wide = /(오버|와이드|루즈|박시)/.test(look.fit), slim = /(슬림|스키니|크롭)/.test(look.fit);
+      const wideMine = fits.filter((f) => /(오버|와이드|루즈|박시)/.test(f)).length, slimMine = fits.filter((f) => /(슬림|스키니)/.test(f)).length;
+      if (fits.length >= 5 && ((wide && slimMine > fits.length / 2) || (slim && wideMine > fits.length / 2))) {
+        delta -= 0.3;
+        reasons.push(`👀 핏(${look.fit})이 지금 옷장(${wide ? "슬림" : "오버·와이드"} 위주)과 달라 처음엔 맞춰 입기 어려울 수 있어요.`);
+      } else if (wide && ["상의", "겉옷"].includes(cand.category)) reasons.push(`👀 ${look.fit} — 하의는 스트레이트·와이드가 잘 어울리고, 슬림한 바지면 위아래 균형이 좋아요.`);
+      else if (look.fit) reasons.push(`👀 핏: ${look.fit}.`);
+    }
+    if (look.material) { const n = MATERIAL_NOTES.find(([rx]) => rx.test(look.material)); reasons.push(`👀 소재(${look.material}): ${n ? n[1] : "사진으로 본 추정이에요"}.`); }
+    return { delta: clamp(delta, -1, 1), reasons };
+  }
+
+  WS.core.judge = { judge, fromRef, itemStyle, monthsIn, monthsText, CHANGWON_MONTH_MEAN, lookPrompt, parseLook, lookAdjust, LOOK_DESIGNS };
 })();

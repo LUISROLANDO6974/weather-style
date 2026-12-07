@@ -12,7 +12,7 @@
   "use strict";
   const WS = (globalThis.WS = globalThis.WS || {});
   const C = WS.constants;
-  const { h, rich, caption, alert, details, button, toast, errText, fmt } = WS.ui;
+  const { h, rich, caption, alert, details, button, select, toast, errText, fmt } = WS.ui;
   const views = WS.ui.views;
   const K = () => WS.core.comfort;
   const V = () => WS.core.visual;
@@ -219,11 +219,23 @@
     if (!keys.includes(ui.todayOccasion)) ui.todayOccasion = keys[0];
     return h("div", { class: "occasions", role: "group", "aria-label": "상황" }, keys.map((k) => h("button", {
       type: "button", class: `occ${k === ui.todayOccasion ? " active" : ""}`, "aria-pressed": k === ui.todayOccasion ? "true" : "false",
-      title: C.OCCASIONS[k].desc, onclick: () => { ui.todayOccasion = k; app().refresh(); },
-    }, `${C.OCCASIONS[k].emoji} ${k}`)));
+      title: C.OCCASIONS[k].desc, onclick: () => { ui.todayOccasion = k; ui.todayScene = null; app().refresh(); },
+    }, `${C.OCCASIONS[k].emoji} ${k}`)), scenePicker());
   }
 
-  function recommend(wardrobe, current, slots, occ, used) {
+  /** v4.9 특별한 자리 (결혼식 하객·면접·조문·등산 …) — 고르면 그 자리의 기본 상황으로 바뀜 */
+  function scenePicker() {
+    const ui = app().ui, SC = WS.core.scenes;
+    if (!SC) return null;
+    const keys = ["", ...SC.SCENES.map((x) => x.key)];
+    return h("div", { class: "scene-pick" }, select(keys, ui.todayScene || "", (v) => {
+      ui.todayScene = v || null;
+      if (v) ui.todayOccasion = SC.get(v).base;
+      app().refresh();
+    }, { format: (k) => (k ? `${SC.get(k).emoji} ${SC.get(k).label}` : "📋 특별한 자리 고르기 (하객·면접·등산 …)") }));
+  }
+
+  function recommend(wardrobe, current, slots, occ, used, { scene = null, rain = false } = {}) {
     const s = app().settings;
     const model = WS.services.reviews.comfortModel(s, itemsById());
     if (s.rec_method === "band") {
@@ -235,17 +247,34 @@
       return { ...r, plan, clo: { base: c.base, outer: c.outer }, comfort: K().meanGood(plan), method: "band", model, offset, temp };
     }
     const po = WS.services.prefs.pickOptions();            // ❤️ 룩북 가산점 · 👎 별로인 조합 빼기
-    const r = K().pickComfortOutfit(wardrobe, { slots, model, occasion: occ, usedCounts: used, bonus: po.bonus, avoidCombos: po.avoidCombos });
+    const SC = WS.core.scenes;
+    const warm = Math.max(...slots.map((x) => Number(x.feels)));
+    const bonus = SC ? SC.mergeBonus(po.bonus, SC.bonusFor(wardrobe, scene, { rain, warm })) : po.bonus;
+    const exclude = SC ? SC.excludeFor(wardrobe, scene, slots) : null;
+    const r = K().pickComfortOutfit(wardrobe, { slots, model, occasion: occ, usedCounts: used, bonus, avoidCombos: po.avoidCombos, exclude });
     return { ...r, method: "clo", model, offset: 0, temp: current.temp };
+  }
+
+  /** 특별한 자리·비 오는 날: 왜 이렇게 골랐는지 + 입는 요령 */
+  function sceneNote(outfit, scene, rain) {
+    const SC = WS.core.scenes;
+    const tips = SC.tips(scene, { rain });
+    return h("div", { class: "scene-tips" },
+      h("ul", { class: "why" }, SC.explain(outfit, scene, { rain }).map((l) => rich(l, "li"))),
+      tips.length ? h("p", { class: "caption" }, `💡 ${tips.join(" · ")}`) : null);
   }
 
   function lookSection(wardrobe, current, slots, series, rainProb, wind, loc, { offline = false } = {}) {
     const ui = app().ui;
     const picker = occasionPicker();
     const occ = ui.todayOccasion;
+    const SC = WS.core.scenes;
+    const scene = SC ? SC.get(ui.todayScene) : null;
+    const rain = (rainProb || 0) >= 60;
+    const usedKey = scene ? `${occ}:${scene.key}` : occ;
     ui.todayShown = ui.todayShown || {};
-    const used = (ui.todayShown[occ] = ui.todayShown[occ] || {});
-    const rec = recommend(wardrobe, current, slots, occ, used);
+    const used = (ui.todayShown[usedKey] = ui.todayShown[usedKey] || {});
+    const rec = recommend(wardrobe, current, slots, occ, used, { scene, rain });
     const { outfit, dress } = rec;
     const hasOuter = Boolean(outfit["겉옷"]);
     const anything = Object.values(outfit).some(Boolean);
@@ -272,7 +301,7 @@
         button("🛍️ 새 옷으로 바꿔 보기", () => { ui.upgradeFor = K().comboKey(outfit) + occ; app().refresh(); },
           { title: "옷장 옷이 마음에 안 들 때 — 오늘 날씨·상황에서 이 코디를 바꿔 줄 새 옷" }),
         button("🔀 다른 코디 보기", () => { WS.core.outfit.markAsUsed(used, outfit, dress); app().refresh(); }),
-        button("↩️ 처음 추천으로", () => { ui.todayShown[occ] = {}; app().refresh(); })),
+        button("↩️ 처음 추천으로", () => { ui.todayShown[usedKey] = {}; app().refresh(); })),
       details("🧮 보온력은 이렇게 계산해요", [
         h("ul", { class: "list" },
           rich("**보온력(clo)**: 옷이 몸의 열을 얼마나 막는지 나타내는 표준 단위예요. 정장 한 벌이 약 1 clo예요.", "li"),
@@ -308,7 +337,8 @@
 
     const planOuter = Object.fromEntries(rec.plan.map((p) => [p.key, p.wearOuter || p.outerOpen]));   // 앞을 열어도 '입고 있음'
     return [
-      h("section", { class: "look" }, h("div", { class: "look-head" }, h("h2", {}, "오늘의 코디"), picker), disliked, body, dressAlt),
+      h("section", { class: "look" }, h("div", { class: "look-head" }, h("h2", {}, "오늘의 코디"), picker), disliked,
+        anything && SC && (scene || rain) ? sceneNote(rec.outfit, scene, rain) : null, body, dressAlt),
       upgrade,
       // 날씨를 못 받은 날(평년 기온으로 고름)은 착용 평가를 받지 않음 — 가짜 날씨로 내 체감을 잘못 배우지 않게
       anything && !offline ? views.reviewBox({ outfit, dress, occasion: occ, current, rainProb, offset: rec.offset, loc,

@@ -129,6 +129,10 @@
     const day = p.day ?? (st.last ? st.last.day : 0);
     if (day > 10) { say("예보는 10일 뒤까지만 있어요."); return; }
     const occasion = p.occasion || (st.last ? st.last.occasion : app().ui.todayOccasion) || "데일리";
+    // v4.9 세부 상황: 새 상황을 말하면 바뀌고, '다른 거'·'더 따뜻하게' 같은 이어 말하기면 앞 장면을 그대로
+    const SC = WS.core.scenes;
+    const sceneKey = p.scene || (p.occasion ? null : st.last ? st.last.scene || null : null);
+    const scene = SC ? SC.get(sceneKey) : null;
     const cond = last ? { exclude: new Set(last.exclude), require: { ...last.require }, used: { ...last.used }, adjust: last.adjust }
       : { exclude: new Set(), require: {}, used: {}, adjust: 0 };
     cond.adjust = Math.max(-3, Math.min(3, cond.adjust + p.adjust));
@@ -179,7 +183,12 @@
     const base = myModel();
     const model = { ...base, delta: (base.delta || 0) + ADJUST_CLO * cond.adjust };
     const po = prefs().pickOptions();
-    const opts = { slots: wx.slots, model, occasion, usedCounts: cond.used, exclude: cond.exclude, require: cond.require, bonus: po.bonus, avoidCombos: po.avoidCombos };
+    const rain = Boolean(p.rain || (st.last && !p.occasion && st.last.rain) || wx.rainProb >= 60);
+    const warmest = Math.max(...wx.slots.map((x) => Number(x.feels)));
+    const sceneBonus = SC ? SC.bonusFor(items, scene, { rain, warm: warmest }) : {};
+    const sceneOut = SC ? SC.excludeFor(items, scene, wx.slots) : new Set();   // 조문처럼 꼭 지킬 색
+    const opts = { slots: wx.slots, model, occasion, usedCounts: cond.used, exclude: sceneOut.size ? new Set([...cond.exclude, ...sceneOut]) : cond.exclude,
+      require: cond.require, bonus: SC ? SC.mergeBonus(po.bonus, sceneBonus) : po.bonus, avoidCombos: po.avoidCombos };
     // '더 따뜻하게' / '더 가볍게' — 방금 코디보다 보온력 합이 확실히 크거나 작은 조합만
     // (새로고침 뒤 되살린 코디는 rec 가 없으니 옷에서 다시 계산)
     const lastTotal = last && last.rec ? last.rec.clo.base + last.rec.clo.outer
@@ -202,8 +211,9 @@
       st.last = null;
       return;
     }
-    st.last = { day, occasion, outfit: rec.outfit, dress: null, exclude: [...cond.exclude], require: cond.require, used: cond.used, adjust: cond.adjust, rec, wx };
-    const head = `${C.OCCASIONS[occasion].emoji} **${wx.label} ${occasion}** 코디${notes.length ? ` — ${notes.join(", ")}` : ""}`;
+    st.last = { day, occasion, scene: scene ? scene.key : null, rain, outfit: rec.outfit, dress: null, exclude: [...cond.exclude], require: cond.require, used: cond.used, adjust: cond.adjust, rec, wx };
+    const title = scene ? `${scene.emoji} **${wx.label} ${scene.label}**` : `${C.OCCASIONS[occasion].emoji} **${wx.label} ${occasion}**`;
+    const head = `${title}${rain && !scene ? " ☔" : ""} 코디${notes.length ? ` — ${notes.join(", ")}` : ""}`;
     const coach = [];
     if (rec.outfit["겉옷"]) {
       const o = rec.outfit["겉옷"].type;
@@ -215,13 +225,16 @@
       if (off.length) coach.push(`${off.join("·")}엔 ${o} 벗기`);
     }
     if (wx.rainProb >= 50) coach.push(`비 확률 ${Math.round(wx.rainProb)}% — 우산 챙기기`);
+    else if (rain) coach.push("비 소식이 있으면 우산 챙기기");
+    const sceneTips = SC ? SC.tips(scene, { rain: false }) : [];
     if (!rec.outfit["겉옷"] && rec.needOuter) coach.push("겉옷이 필요한 날인데 맞는 겉옷이 없어요");
     push("bot",
       rich(head, "p"),
       h("p", { class: "caption" }, weatherLine(wx)),
       views.miniLook(rec.outfit),
       coach.length ? h("p", { class: "coach" }, "👉 ", coach.join(" · ")) : null,
-      h("ul", { class: "why" }, P().explain(rec, { occasion, model: base }).map((l) => rich(l, "li"))),
+      h("ul", { class: "why" }, [...(SC ? SC.explain(rec.outfit, scene, { rain }) : []), ...P().explain(rec, { occasion: scene ? null : occasion, model: base })].map((l) => rich(l, "li"))),
+      sceneTips.length ? h("div", { class: "scene-tips" }, h("p", { class: "label" }, `💡 ${scene.label} 입는 요령`), h("ul", { class: "why" }, sceneTips.map((t) => h("li", {}, t)))) : null,
       chips(["❤️ 이거 좋아", "다른 코디", "🛍️ 새 옷으로 추천해줘", "더 따뜻하게", "더 가볍게", "신발 바꿔줘", day < 10 ? `${day === 0 ? "내일" : "그다음 날"}은?` : null, "👎 별로야"]));
   }
 
@@ -678,7 +691,83 @@
         h("button", { type: "button", class: "chip-btn", onclick: () => personalFromPhoto(null, { url, file }, true) }, "👤 사람 사진이에요 (어울리는 색)"));
       return;
     }
-    await judgeCandidate({ type: cls.type, thickness: cls.thickness, color, type_score: cls.type_score, aiScore: cls.type_score }, ctx);
+    const cand = { type: cls.type, thickness: cls.thickness, color, type_score: cls.type_score, aiScore: cls.type_score, thickScore: cls.thickness_score };
+    await judgeCandidate(cand, ctx);
+    // 👀 사진을 AI에게 보여 주는 게 허락돼 있으면 바로 이어서 소재·핏·디자인을 보고 다시 판정
+    if (canLook()) seePhoto(cand, ctx);
+  }
+
+  // ===================================================================
+  // 👀 사진을 AI에게 보여 주기 (v4.9) — 소재·핏·디자인·격식까지 보고 판정
+  //   프라이버시 모드면 이 PC의 로컬 AI(Ollama)만, 아니면 무료 AI 서버(Pollinations)에 사진을 보냄
+  // ===================================================================
+  const canLook = () => { const s = app().settings; return !s.privacy_mode || Boolean(s.use_ollama); };
+
+  async function seePhoto(cand, ctx, { allowCloud = false } = {}) {
+    if (!ctx.file || ctx.lookState === "loading") return;
+    ctx.lookState = "loading";
+    renderJudge(ctx.r, ctx);
+    let res;
+    try { res = await WS.services.ai.lookAtItem(ctx.file, { privacy: allowCloud ? false : app().settings.privacy_mode }); }
+    catch (e) { res = { ok: false, trace: [["AI", errText(e)]] }; }
+    if (!res.ok) {
+      ctx.lookState = "failed";
+      ctx.lookError = (res.trace || []).map(([n, m]) => `${n}: ${m}`).join(" / ") || "응답 없음";
+      renderJudge(ctx.r, ctx);
+      return;
+    }
+    const look = res.value;
+    Object.assign(ctx, { look, lookProvider: res.provider, lookState: "done" });
+    // CLIP 이 자신 없던 종류·두께는 AI가 본 값으로 바로잡기
+    const next = { ...cand, id: undefined };
+    const fixes = [];
+    if (look.type && look.type !== cand.type && (cand.aiScore || 0) < 0.45) { next.type = look.type; next.category = undefined; fixes.push(`종류 ${cand.type} → ${look.type}`); }
+    if (look.thickness && look.thickness !== cand.thickness && (cand.thicknessGuessed || (cand.thickScore ?? 1) < 0.5)) {
+      next.thickness = look.thickness; next.thicknessGuessed = false; fixes.push(`두께 ${cand.thickness} → ${look.thickness}`);
+    }
+    ctx.lookFixes = fixes;
+    await judgeCandidate(next, ctx);
+  }
+
+  /** 판정 카드 안의 👀 칸: 본 것 / 보는 중 / 보여 줄지 묻기 */
+  function lookBox(r, ctx) {
+    if (!ctx.file || ctx.owned) return null;
+    const c = r.cand;
+    if (ctx.lookState === "loading") return h("div", { class: "look-box" }, WS.ui.spinner("👀 AI가 사진으로 소재·핏·디자인을 보는 중… (10~30초)"));
+    if (ctx.look && ctx.lookState === "done") {
+      const L = ctx.look;
+      const dots = L.formality ? "●".repeat(L.formality) + "○".repeat(5 - L.formality) : null;
+      const rows = [
+        L.material ? `소재 ${L.material}` : null, L.fit ? `핏 ${L.fit}` : null, L.design ? `디자인 ${L.design}` : null,
+        dots ? `격식 ${dots}` : null, L.seasons.length ? `계절 ${L.seasons.join("·")}` : null,
+        L.colorKey && C.COLOR_NAME_KO[L.colorKey] !== c.colorName ? `AI가 본 색 ${C.COLOR_NAME_KO[L.colorKey]}` : null,
+      ].filter(Boolean);
+      return h("div", { class: "look-box" },
+        h("p", { class: "label" }, `👀 AI가 사진으로 본 것${r.lookDelta ? ` (점수 ${r.lookDelta > 0 ? "+" : ""}${r.lookDelta.toFixed(1)} 반영)` : ""}`),
+        h("p", {}, rows.join(" · ")),
+        L.pros ? h("p", { class: "caption" }, `👍 ${L.pros}`) : null,
+        L.cons ? h("p", { class: "caption" }, `👎 ${L.cons}`) : null,
+        L.oneLine ? h("p", { class: "caption" }, `💬 ${L.oneLine}`) : null,
+        ctx.lookFixes && ctx.lookFixes.length ? h("p", { class: "caption" }, `🔧 AI가 사진을 보고 고쳤어요: ${ctx.lookFixes.join(", ")}`) : null,
+        caption(`${ctx.lookProvider} · AI가 사진으로 본 추정이라 틀릴 수 있어요`));
+    }
+    const s = app().settings;
+    const retry = ctx.lookState === "failed" ? caption(`AI가 사진을 보지 못했어요 (${String(ctx.lookError || "").slice(0, 160)}) — 잠시 뒤 다시 눌러 보세요.`) : null;
+    if (!canLook()) {
+      return h("div", { class: "look-box ask" },
+        rich("👀 사진을 AI에게 보여 주면 **소재·핏·디자인·격식**까지 보고 다시 판정해요.", "p"),
+        caption("지금은 프라이버시 모드라 사진을 밖으로 보내지 않아요. 보여 주면 이 사진 한 장이 무료 AI 서버(Pollinations)로 전송돼요."),
+        retry,
+        h("div", { class: "row" },
+          button("이번만 보여 주기", () => seePhoto(state().judged.cand, ctx, { allowCloud: true }), { small: true, kind: "primary" }),
+          button("앞으로 계속 보여 주기", async () => {
+            s.privacy_mode = false;
+            try { await WS.services.settings.save(s); } catch (e) { /* 다음에 다시 */ }
+            toast("프라이버시 모드를 껐어요. '이 옷 어때?' 사진을 AI가 함께 봐요. (설정 → 고급 설정에서 다시 켤 수 있어요)");
+            seePhoto(state().judged.cand, ctx);
+          }, { small: true })));
+    }
+    return retry ? h("div", { class: "look-box" }, retry, button("👀 다시 보여 주기", () => seePhoto(state().judged.cand, ctx), { small: true })) : null;
   }
 
   // ===================================================================
@@ -775,10 +864,11 @@
     await new Promise((r) => setTimeout(r, 30));
     let r;
     try {
-      r = WS.core.judge.judge(cand, prefs().usableItems(), { allItems: store().items, model: myModel(), prefs: prefs().data, occasions: prefs().data.focus_occasions });
+      r = WS.core.judge.judge(cand, prefs().usableItems(), { allItems: store().items, model: myModel(), prefs: prefs().data, occasions: prefs().data.focus_occasions, look: ctx.lookState === "done" ? ctx.look : null });
     } catch (e) { wait.remove(); say(`판정 중 오류: ${errText(e)}`); return; }
     wait.remove(); state().messages = state().messages.filter((m) => m !== wait);
     state().judged = { cand, ctx, r };
+    ctx.r = r;
     renderJudge(r, ctx);
   }
 
@@ -822,13 +912,25 @@
       ctx.file ? button("🛒 샀어요 — 옷장에 넣기", async (e) => {
         e.target.disabled = true;
         try {
-          const rep = await store().registerUploads([ctx.file], { mode: "manual", manualType: c.type, manualThickness: c.thickness, extra: { purchase_note: `대화에서 판정 ${r.score}/10` } });
+          const rep = await store().registerUploads([ctx.file], { mode: "manual", manualType: c.type, manualThickness: c.thickness, extra: { purchase_note: `대화에서 판정 ${r.score}/10`,
+            ...(ctx.look ? { vlm: { "소재": ctx.look.material || "알 수 없음", "핏": ctx.look.fit || "알 수 없음", "디자인": ctx.look.design || "알 수 없음",
+              "스타일": ctx.look.formality ? `격식 ${ctx.look.formality}/5` : "알 수 없음", "한줄평": ctx.look.oneLine || "", "분석경로": ctx.lookProvider } } : {}) } });
           say(rep.added ? `옷장에 넣었어요 (${c.type} · ${c.thickness}). 이제 추천에 나와요.` : "이미 옷장에 있는 사진이에요.");
           app().ui.diag = null; app().ui.gap = null;
         } catch (err) { say(`등록 실패: ${errText(err)}`); e.target.disabled = false; }
       }, { small: true }) : null);
-    remember("bot", `판정: ${c.colorName} ${c.type}(${c.thickness}) ${r.verdictText} ${r.score}/10. ${r.reasons[0] || ""}`);
-    push("bot", ...lines, actions, chips(["다른 옷도 물어볼래요", "뭐 사면 좋을까?"]));
+    lines.splice(2, 0, lookBox(r, ctx));
+    const old = ctx.card && ctx.card.isConnected ? ctx.card : null;
+    if (!old) remember("bot", `판정: ${c.colorName} ${c.type}(${c.thickness}) ${r.verdictText} ${r.score}/10. ${r.reasons[0] || ""}`);
+    const el = push("bot", ...lines, actions, chips(["다른 옷도 물어볼래요", "뭐 사면 좋을까?"]));
+    // 👀 사진을 보고 다시 판정할 때는 같은 자리의 카드를 바꿔 끼움 (새 카드가 아래에 또 생기지 않게)
+    if (old) {
+      const msgs = state().messages;
+      msgs.splice(msgs.indexOf(el), 1);
+      msgs[msgs.indexOf(old)] = el;
+      old.replaceWith(el);
+    }
+    ctx.card = el;
   }
 
   // ===================================================================
@@ -943,7 +1045,7 @@
       push("bot",
         rich(`안녕하세요! 옷장 **${n}벌**을 아는 나만의 스타일리스트예요. 살까 고민되는 옷은 📷 사진이나 '네이비 로퍼 어때?'처럼 물어보세요.` +
           (model.ready ? ` 착용 기록 ${model.n}개로 배운 내 체감(${K().deltaText(model.delta)})도 반영해요.` : ""), "p"),
-        chips(["네이비 로퍼 어때?", "오늘 뭐 입지?", "내일 출근룩 추천해줘", "뭐 사면 좋을까?", "나한테 어울리는 색은?", "도움말"]));
+        chips(["네이비 로퍼 어때?", "오늘 뭐 입지?", "내일 출근룩 추천해줘", "토요일 결혼식 하객룩", "비 오는 날 코디", "뭐 사면 좋을까?", "나한테 어울리는 색은?", "도움말"]));
       if (!n) push("bot", caption("옷장이 비어 있으면 코디는 못 짜요. 먼저 둘러보려면:"), h("div", { class: "row" },
         button("🧪 샘플 옷장으로 둘러보기", () => views.addSample().then(() => send("오늘 뭐 입지?")), { small: true, kind: "primary" }),
         button("📷 내 옷 사진 넣기", () => app().selectTab("wardrobe"), { small: true })));

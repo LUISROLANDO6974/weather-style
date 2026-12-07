@@ -65,7 +65,7 @@
     [/(출근|회사|근무|직장|사무실|면접|미팅|회의|부대|일하러|일 가|결혼식|하객|상견례|장례|조문|격식|단정)/, "출근"],
     [/(학교|수업|캠퍼스|강의|야간|등교|과제|시험|발표|도서관)/, "캠퍼스"],
     [/(데이트|소개팅|약속|모임|여자친구|남자친구|애인|기념일|분위기\s*좋은|레스토랑)/, "데이트"],
-    [/(데일리|평소|동네|산책|장보|집 앞|주말 나들이|편하게|여행|나들이|캠핑|등산|운동|마트)/, "데일리"],
+    [/(데일리|평소|동네|산책|장보|집 앞|주말 나들이|편하게|여행|나들이|캠핑|등산|운동|마트|헬스|러닝|조깅|트레킹|관광|공항|편의점|낚시|투어|놀러)/, "데일리"],
   ];
 
   const WEEK = ["일", "월", "화", "수", "목", "금", "토"];
@@ -184,7 +184,12 @@
     let occasion = null;
     for (const [rx, occ] of OCC_WORDS) if (rx.test(t)) { occasion = occ; break; }
     const adjust = RX.warmer.test(t) ? 1 : RX.lighter.test(t) && !RX.setThick.test(t) ? -1 : 0;
-    const out = { text: t, day, occasion, refs, adjust, intent: "help" };
+    // v4.9 세부 상황(결혼식 하객·면접·등산 …)과 비 — core/scenes.js. 장면이 있으면 그 장면의 기본 상황으로
+    const SC = WS.core.scenes;
+    const scene = SC ? SC.detect(t) : null;
+    const rain = SC ? SC.rainWords(t) : false;
+    if (scene) occasion = SC.get(scene).base;
+    const out = { text: t, day, occasion, refs, adjust, intent: "help", scene, rain };
 
     if (!t) return out;
     if (RX.help.test(t)) return { ...out, intent: "help" };
@@ -319,7 +324,7 @@
 
   const HELP_EXAMPLES = [
     "내일 출근룩 추천해줘", "오늘 뭐 입지?", "회색 코트랑 뭐 입어?", "패딩 말고 다른 거", "더 따뜻하게",
-    "신발 바꿔줘", "토요일 데이트 코디", "청바지 언제 입어?", "뭐 사면 좋을까?", "내 스타일 어때?",
+    "신발 바꿔줘", "토요일 데이트 코디", "토요일 결혼식 하객룩", "비 오는 날 출근룩", "내일 등산 가는데", "면접 뭐 입지?", "청바지 언제 입어?", "뭐 사면 좋을까?", "내 스타일 어때?",
     "검정 가죽자켓 어때?", "베이지 니트 살까?", "마음에 안 들어, 새 옷으로 추천해줘", "나한테 어울리는 색은?", "📷 사진 보내고 '이 옷 어때?'",
     "경량패딩은 추천하지 마", "회색 코트 두께 중간으로 바꿔", "이거 좋아 (❤️ 저장)",
   ];

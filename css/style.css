@@ -612,3 +612,10 @@ input[type="range"] { width: 100%; }
 .more-ways { margin-top: 1.2rem; }
 .more-ways > summary { cursor: pointer; font-weight: 600; padding: 0.5rem 0; }
 .tab-nav-more[hidden] { display: none; }
+.scene-pick { display: inline-block; margin-left: 0.4rem; }
+.scene-pick select { padding: 0.3rem 0.5rem; border-radius: 999px; font-size: 0.88rem; }
+.scene-tips { margin: 0.5rem 0; padding: 0.5rem 0.8rem; border-radius: 10px; background: #f3f7f2; border: 1px solid #d5e5d0; }
+.scene-tips .why { margin: 0.2rem 0; }
+.look-box { margin: 0.5rem 0; padding: 0.5rem 0.75rem; border-radius: 10px; background: #f4f1fb; border: 1px solid #ddd3f2; }
+.look-box.ask { background: #fbf8ef; border-color: #eadfb8; }
+.look-box p { margin: 0.2rem 0; }

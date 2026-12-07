@@ -139,6 +139,18 @@
     return result;
   }
 
+  // ①-1 👀 "이 옷 어때?" 사진 보기 (v4.9) — 소재·핏·디자인·격식까지. 프라이버시 모드면 로컬 AI(Ollama)만
+  async function lookAtItem(blob, { privacy = true } = {}) {
+    const J = WS.core.judge;
+    const providers = [
+      { name: NAMES.LOCAL_VLM, local: true, sendsPhoto: true, ready: async () => Boolean(await ollamaVisionModel()),
+        fn: async (b) => J.parseLook(await ollamaChat(J.lookPrompt(), b)) },
+      { name: NAMES.CLOUD_VLM, sendsPhoto: true,
+        fn: async (b) => J.parseLook(await pollinationsChat(J.lookPrompt(), b)) },
+    ];
+    return router.run("이 옷 어때(사진 보기)", providers, [blob], { privacy });
+  }
+
   // ② 트렌드 RAG 코디 평가
   function textProviders() {
     return [
@@ -180,7 +192,7 @@
   WS.services.ai = {
     NAMES, RECOMMENDED_VISION_MODEL, router, options,
     resetOllamaCache: () => { modelCache.at = 0; },
-    ollamaVisionModel, analyzeItem, adviseOutfit, freeChat, generateLookshot,
+    ollamaVisionModel, analyzeItem, lookAtItem, adviseOutfit, freeChat, generateLookshot,
     _providers: { ollamaChat, pollinationsChat, pollinationsImage },   // 테스트용
   };
 })();
