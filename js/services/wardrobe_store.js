@@ -42,6 +42,16 @@
   // ===================================================================
   // 저장 방식 ② 폴더 (File System Access API — 크롬·엣지)
   // ===================================================================
+  /** 폴더 안 .json 파일 전부 읽기 (깨진 파일은 건너뜀) */
+  async function readJsonFiles(dir) {
+    const out = [];
+    for await (const [name, handle] of dir.entries()) {
+      if (handle.kind !== "file" || !/\.json$/i.test(name)) continue;
+      try { out.push({ name, data: JSON.parse(await (await handle.getFile()).text()) }); } catch (e) { /* 건너뜀 */ }
+    }
+    return out;
+  }
+
   class FolderBackend {
     /** @param {FileSystemDirectoryHandle} dir */
     constructor(dir) { this.kind = "folder"; this.dir = dir; this.label = dir.name; }
@@ -65,6 +75,13 @@
       const w = await fh.createWritable();
       await w.write(JSON.stringify(data, null, 2));
       await w.close();
+    }
+
+    /** 안쪽 폴더(예: phone_records)의 .json 파일들 → [{name, data}] (폴더가 없으면 null) */
+    async readJsonFolder(sub) {
+      let dir;
+      try { dir = await this.dir.getDirectoryHandle(sub); } catch (e) { return null; }
+      return readJsonFiles(dir);
     }
 
     async loadItems() {
@@ -416,5 +433,5 @@
 
   store._resolveFolder = resolveFolder;   // 테스트용
   WS.services.wardrobe = store;
-  WS.services.backends = { BrowserBackend, FolderBackend, basename };
+  WS.services.backends = { BrowserBackend, FolderBackend, basename, readJsonFiles };
 })();

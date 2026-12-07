@@ -434,6 +434,115 @@
       alert("warn", `날씨가 비어 있는 기록이 ${n}개 있어요 (채팅으로 남긴 평가 등). 그 날짜·시간대의 ${loc ? loc.name : ""} 날씨로 채울 수 있어요.`), btn);
   }
 
+  // ===================================================================
+  // 📱 휴대폰 기록 불러오기 (v4.10) — 드라이브 phone_records 폴더의 평가 파일 → 착용 기록
+  // ===================================================================
+  const wardrobeById = () => Object.fromEntries(WS.services.wardrobe.items.map((it) => [it.id, it]));
+  const PHONE_DIR = "phone_records";
+
+  /** 파일 내용들 → 기록으로 바꿔 합치고, 빈 날씨는 시간별 지난 날씨로 채움 */
+  async function importPhoneObjects(objects) {
+    const P = WS.core.phone;
+    const data = P.collect(objects);
+    if (!data.reviews.length) { toast("휴대폰 평가 파일을 찾지 못했어요. (2026-11-26_아침_….json 같은 파일)"); return; }
+    const conv = P.toRecords(data, wardrobeById());
+    const r = await store().importRecords(conv.records);
+    let weather = "";
+    const loc = regionLoc();
+    if (r.added && loc && F().missingWeather(store().reviews).length) {
+      try {
+        const w = await store().fillMissingWeather((pastDays) => app().weather.getHourly(loc.lat, loc.lon, { pastDays }),
+          (code) => WS.services.weather.weatherCodeText(code));
+        if (w.filled) weather = ` · 빈 날씨 ${w.filled}개 채움`;
+      } catch (e) { weather = " · 빈 날씨는 아래 버튼으로 채워 주세요"; }
+    }
+    app().ui.phoneImported = true;
+    toast(`📱 휴대폰 평가 ${r.added}개를 불러왔어요 (입은 옷 연결 ${conv.withOutfit}개${r.skipped ? ` · 이미 있는 ${r.skipped}개는 건너뜀` : ""}${weather}).`);
+    app().refresh();
+  }
+
+  function phoneImportBox() {
+    const ui = app().ui;
+    const W = WS.services.wardrobe;
+    const area = h("div", {});
+    const filesInput = h("input", { type: "file", accept: "application/json,.json", multiple: true, class: "visually-hidden", onchange: async (e) => {
+      const objs = [];
+      for (const f of e.target.files) { try { objs.push(JSON.parse(await f.text())); } catch (err) { /* 건너뜀 */ } }
+      await importPhoneObjects(objs);
+    } });
+    const pickFolder = typeof globalThis.showDirectoryPicker === "function" ? button("📁 phone_records 폴더 고르기", async () => {
+      try {
+        const dir = await globalThis.showDirectoryPicker({ id: "phone-records", mode: "read" });
+        const files = await WS.services.backends.readJsonFiles(dir);
+        await importPhoneObjects(files.map((x) => x.data));
+      } catch (e) { if (e && e.name !== "AbortError") toast(`폴더를 읽지 못했어요: ${errText(e)}`); }
+    }, { small: true }) : null;
+    const body = [
+      caption("PC를 못 켠 날 휴대폰으로 답한 평가는 구글 드라이브 **weather_style_web → phone_records** 폴더에 날짜·시간대별 파일로 있어요. " +
+        "불러오면 그날 아침 추천받은 코디를 입은 것으로, 겉옷은 입은 채 평가한 것으로 보고 학습에 써요. 사진·기록은 이 브라우저와 내 폴더에만 저장돼요."),
+      area,
+      h("div", { class: "row" }, pickFolder, h("label", { class: "btn btn-secondary btn-sm" }, filesInput, "📄 파일 여러 개 고르기")),
+    ];
+    // 연결한 옷장 폴더 안에 phone_records 가 있으면 한 번에
+    if (W.mode === "folder" && W.backend.readJsonFolder) {
+      (async () => {
+        const files = await W.backend.readJsonFolder(PHONE_DIR);
+        if (!files || !files.length) return;
+        const P = WS.core.phone;
+        const data = P.collect(files.map((x) => x.data));
+        const have = new Set(store().reviews.map(F().recordKey));
+        const fresh = data.reviews.filter((r) => !have.has(F().recordKey(r))).length;
+        area.replaceChildren(fresh
+          ? h("div", {}, alert("info", `연결한 폴더의 **${PHONE_DIR}** 에 아직 불러오지 않은 휴대폰 평가가 ${fresh}개 있어요.`),
+            button(`📱 휴대폰 평가 ${fresh}개 불러오기`, () => importPhoneObjects(files.map((x) => x.data)), { kind: "primary" }))
+          : caption(`✅ ${PHONE_DIR} 의 휴대폰 평가 ${data.reviews.length}개는 모두 불러왔어요.`));
+      })().catch(() => {});
+    }
+    return details("📱 휴대폰으로 남긴 평가 불러오기", body, !store().reviews.length || Boolean(ui.phoneOpen));
+  }
+
+  // ===================================================================
+  // 📊 내 체감 학습 성적표 (v4.10) — 배운 것 + 기본 규칙보다 얼마나 잘 맞히는지
+  // ===================================================================
+  views.learnedText = (model) => {
+    const K = WS.core.comfort;
+    if (!model || !model.ready) return null;
+    const c = K.cloToC(model.delta);
+    const who = Math.abs(model.delta) < 0.03 ? "기본값과 거의 같은 체질" : `남들보다 약 ${Math.abs(c).toFixed(0)}℃ ${model.delta > 0 ? "춥게" : "덥게"} 느끼는 편`;
+    const slots = K.MODEL_SLOTS.map((k) => [k, model.slot[k] || 0]).sort((a, b) => b[1] - a[1]);
+    const slotTxt = slots[0][1] >= 0.03 ? ` · 특히 ${slots[0][0]}에 더 추위를 타요` : slots[slots.length - 1][1] <= -0.03 ? ` · ${slots[slots.length - 1][0]}엔 덜 추워해요` : "";
+    return `${who}${slotTxt}`;
+  };
+
+  function scoreCard() {
+    const K = WS.core.comfort, Vd = WS.core.validation;
+    const all = store().reviews, byId = wardrobeById();
+    const rows = K.trainingRows(all, byId);
+    const model = K.fitModel(all, { itemsById: byId, rows });
+    const pct = (v) => (v === null || v === undefined ? "-" : `${Math.round(v * 100)}%`);
+    const box = h("section", { class: "section scorecard" }, h("h3", {}, "📊 내 체감 학습 성적표"));
+    if (!model.ready) {
+      WS.ui.append(box, [alert("info", `학습에 쓸 수 있는 기록이 ${rows.length}개예요. ${K.MIN_ROWS}개부터 내 체감을 배우기 시작해요 — 휴대폰 평가를 불러오거나 오늘 코디에서 평가를 남겨 주세요.`)]);
+      return box;
+    }
+    const days = new Set(rows.map((r) => r.date)).size;
+    const v = Vd.leaveOneDayOut(all, { itemsById: byId });
+    const flagged = Vd.itemReport(all, { itemsById: byId }).filter((e) => e.flag);
+    const up = v.new.acc - v.base.acc;
+    WS.ui.append(box, [
+      rich(`🧠 기록 **${rows.length}칸 · ${days}일**로 배운 것: **${views.learnedText(model)}**`, "p"),
+      h("div", { class: "grid grid-3 metrics" },
+        metric("기본 규칙으로 맞힌 비율", pct(v.base.acc)),
+        metric("내 체감 반영 후", `${pct(v.new.acc)}${up > 0.001 ? ` ▲${Math.round(up * 100)}%p` : up < -0.001 ? ` ▼${Math.round(-up * 100)}%p` : ""}`),
+        metric("실제 평가에 준 확률", `${pct(v.base.avgProb)} → ${pct(v.new.avgProb)}`)),
+      caption(`하루 빼고 검증: 하루를 빼고 나머지 날로 배운 뒤 뺀 날의 평가(추웠다·딱 좋았다·더웠다)를 맞혀 봤어요. 셋 중 하나라 찍어도 33%쯤 맞아요. ` +
+        (v.n < 30 ? `아직 ${v.n}칸이라 한 칸에 ${Math.round(100 / Math.max(1, v.n))}%p씩 움직여요 — 30칸 이상 쌓이면 더 믿을 만해져요.` : "")),
+      flagged.length ? alert("warn", `👕 ${flagged.map((e) => `**${e.type}(${e.thickness})**`).join(", ")}${(() => { const t = flagged[flagged.length - 1].type; return WS.core.insight.josa(t, "이", "가").slice(t.length); })()} 이름표보다 ${flagged[0].flag === "덜 따뜻함" ? "덜" : "더"} 따뜻해 보여요. ` +
+        "두께를 고치면 지난 기록에도 바로 반영돼 체감을 더 정확히 배워요 — 아래 '보온력 체감 모델 → 옷별로 보기'에서 고칠 수 있어요.") : null,
+    ]);
+    return box;
+  }
+
   function exportSection() {
     const s = store();
     const day = nowIso().slice(0, 10);
@@ -477,6 +586,8 @@
     const out = [
       h("h2", {}, "📝 착용 기록 · 내 체감 학습"),
       caption("'오늘 코디' 탭에서 하루 세 번(🌅 아침 · ☀️ 점심 · 🌆 저녁) 남긴 평가가 여기에 쌓입니다. 추천이 **실제로 맞았는지**를 숫자로 확인하고, 기록으로 **내 체감 보정값**을 계산해 다음 추천에 반영합니다."),
+      scoreCard(),
+      phoneImportBox(),
       h("div", { class: "grid grid-4 metrics" },
         metric("🗂️ 기록", `${rows.length}개 · ${days}일`),
         metric("🎯 적중률", f.pct(total.rate)),

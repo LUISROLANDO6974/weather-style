@@ -162,7 +162,13 @@
   /** 기록 한 줄의 입은 보온력. 상의·하의(또는 원피스)를 모르면 null */
   function recordClo(r, itemsById = null) {
     const field = (role, f) => r[`${C.ROLE_FIELD[role]}_${f}`];
-    const item = (role) => (field(role, "type") ? { type: field(role, "type"), thickness: field(role, "thickness") } : null);
+    // v4.10: 옷장에 같은 옷이 있으면 '지금 두께'를 씀 — 두께를 고치면(예: 회색 코트 두꺼움 → 중간) 지난 기록에도 반영되도록.
+    //        옷을 지웠으면 기록에 남은 두께를 씀
+    const item = (role) => {
+      const id = field(role, "id"), cur = id && itemsById ? itemsById[id] : null;
+      if (cur && cur.type === field(role, "type")) return { type: cur.type, thickness: cur.thickness };
+      return field(role, "type") ? { type: field(role, "type"), thickness: field(role, "thickness") } : null;
+    };
     let dress = null;
     if (r.dress_type) dress = { type: r.dress_type, thickness: r.dress_thickness };
     else if (r.dress_id && itemsById && itemsById[r.dress_id]) dress = itemsById[r.dress_id];

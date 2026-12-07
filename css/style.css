@@ -619,3 +619,11 @@ input[type="range"] { width: 100%; }
 .look-box { margin: 0.5rem 0; padding: 0.5rem 0.75rem; border-radius: 10px; background: #f4f1fb; border: 1px solid #ddd3f2; }
 .look-box.ask { background: #fbf8ef; border-color: #eadfb8; }
 .look-box p { margin: 0.2rem 0; }
+/* v4.10 — 내 체감 학습: 오늘 코디 비교 카드 · 착용 기록 성적표 */
+.learn-card { margin: 0.6rem 0; padding: 0.6rem 0.8rem; border-radius: 10px; background: #eef5ff; border: 1px solid #c9dcf5; }
+.learn-card p { margin: 0.2rem 0; }
+.learn-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; margin-top: 0.4rem; }
+.learn-compare .mini-look { transform-origin: left top; }
+@media (max-width: 700px) { .learn-compare { grid-template-columns: 1fr; } }
+.scorecard { background: #f7faf5; border: 1px solid #d7e6cf; border-radius: 12px; padding: 0.8rem 1rem; }
+.scorecard h3 { margin-top: 0; }

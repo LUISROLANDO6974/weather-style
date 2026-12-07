@@ -165,6 +165,23 @@
       return new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
     },
 
+    /**
+     * 📱 휴대폰 기록 합치기 (core/phone_import.js 가 바꾼 기록) — 같은 날짜·시간대가 이미 있으면 지금 기록을 남김
+     * @returns {Promise<{added:number, skipped:number}>}
+     */
+    async importRecords(records) {
+      const have = new Set(this.reviews.map(F.recordKey));
+      let added = 0, skipped = 0;
+      for (const r of records || []) {
+        if (!r || !r.date || !F.VERDICTS[r.verdict] || have.has(F.recordKey(r))) { skipped++; continue; }
+        this.reviews.push(r);
+        have.add(F.recordKey(r));
+        added++;
+      }
+      if (added) { this.reviews.sort(F.compareRecords); await this._save(); }
+      return { added, skipped };
+    },
+
     /** 백업 파일의 기록을 합칩니다. 같은 날짜·시간대는 지금 있는 기록을 남깁니다. → { added, skipped } */
     async importJson(file) {
       const data = JSON.parse(await file.text());

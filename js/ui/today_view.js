@@ -251,8 +251,16 @@
     const warm = Math.max(...slots.map((x) => Number(x.feels)));
     const bonus = SC ? SC.mergeBonus(po.bonus, SC.bonusFor(wardrobe, scene, { rain, warm })) : po.bonus;
     const exclude = SC ? SC.excludeFor(wardrobe, scene, slots) : null;
-    const r = K().pickComfortOutfit(wardrobe, { slots, model, occasion: occ, usedCounts: used, bonus, avoidCombos: po.avoidCombos, exclude });
-    return { ...r, method: "clo", model, offset: 0, temp: current.temp };
+    const opts = { slots, model, occasion: occ, usedCounts: used, bonus, avoidCombos: po.avoidCombos, exclude };
+    const r = K().pickComfortOutfit(wardrobe, opts);
+    // v4.10 기록 없이(기본값) 골랐다면 — 같은 조건에서 내 체감만 빼고 다시 골라, '나에게' 딱 좋을 확률을 비교
+    let baseline = null;
+    if (model.ready) {
+      const b = K().pickComfortOutfit(wardrobe, { ...opts, model: K().emptyModel() });
+      const c = K().outfitClo(b.outfit);
+      baseline = { outfit: b.outfit, dress: b.dress, comfortMine: K().meanGood(K().planDay(model, c.base, c.outer, slots)) };
+    }
+    return { ...r, method: "clo", model, offset: 0, temp: current.temp, baseline };
   }
 
   /** 특별한 자리·비 오는 날: 왜 이렇게 골랐는지 + 입는 요령 */
@@ -262,6 +270,27 @@
     return h("div", { class: "scene-tips" },
       h("ul", { class: "why" }, SC.explain(outfit, scene, { rain }).map((l) => rich(l, "li"))),
       tips.length ? h("p", { class: "caption" }, `💡 ${tips.join(" · ")}`) : null);
+  }
+
+  /** 🧠 내 체감이 바꾼 것 — 배운 체질 한 줄 + 기록 없이 골랐다면 vs 지금 추천 (v4.10) */
+  function learnCard(rec) {
+    const model = rec.model;
+    if (rec.method !== "clo" || !model || !model.ready || !rec.baseline) return null;
+    const b = rec.baseline;
+    const ids = (o) => C.OUTFIT_ROLES.map((r) => (o[r] ? o[r].id : "-")).join("|");
+    const same = ids(b.outfit) === ids(rec.outfit) && (b.dress ? b.dress.id : null) === (rec.dress ? rec.dress.id : null);
+    const learned = WS.ui.views.learnedText ? WS.ui.views.learnedText(model) : K().deltaText(model.delta);
+    const head = rich(`🧠 **내 체감이 바꾼 것** — 기록 ${model.n}칸으로 배운 것: **${learned}**`, "p");
+    if (same) {
+      return h("div", { class: "learn-card" }, head,
+        caption(`오늘은 기본값으로 골라도 같은 코디예요. 대신 '딱 좋을' 확률과 겉옷 입기·벗기 시점은 내 체감으로 계산했어요.`));
+    }
+    const mini = WS.ui.views.miniLook;
+    const gain = rec.comfort - b.comfortMine;
+    return h("div", { class: "learn-card" }, head,
+      h("div", { class: "learn-compare" },
+        h("div", {}, h("p", { class: "label" }, `기록 없이(기본값) 골랐다면 · 나에게 딱 좋을 확률 ${pct(b.comfortMine)}`), mini ? mini(b.outfit, { dress: b.dress }) : null),
+        h("div", {}, h("p", { class: "label" }, `내 체감 반영 (지금 추천) · ${pct(rec.comfort)}${gain > 0.005 ? ` ▲${Math.round(gain * 100)}%p` : ""}`), mini ? mini(rec.outfit, { dress: rec.dress }) : null)));
   }
 
   function lookSection(wardrobe, current, slots, series, rainProb, wind, loc, { offline = false } = {}) {
@@ -287,6 +316,7 @@
         `기본 옷 ${c2(rec.clo.base)} clo`, hasOuter ? ` + 겉옷 ${c2(rec.clo.outer)} clo = ${c2(rec.clo.base + rec.clo.outer)} clo` : "",
         h("span", {}, ` · 하루 평균 '딱 좋을' 확률 ${pct(rec.comfort)}`)),
       modelNote(rec.model, rec.method, rec.offset),
+      learnCard(rec),
       h("div", { class: "row look-actions" },
         button("❤️ 저장", async () => {
           const r = await WS.services.prefs.addLike({ outfit, occasion: occ, label: `${F().dateKey().slice(5).replace("-", "/")} ${occ}`, comfort: rec.comfort, source: "today" });
