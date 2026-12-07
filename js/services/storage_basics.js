@@ -153,8 +153,26 @@
     return { blob: await canvasToBlob(flat, "image/jpeg", cfg.JPEG_QUALITY), ext: "jpg" };
   }
 
-  /** 옷 사진의 대표색 — 가운데 60%만 64px 로 줄여 평균 (파이썬 extract_dominant_color 와 같은 방식) */
+  /**
+   * 옷 사진의 대표색 (v4.9) — 사진 전체를 최대 200px 로 줄여 배경을 지우고, 옷 픽셀 중 가장 넓은 색 (core/visual.js garmentColor)
+   * 예전 방식(가운데 60% 평균)은 흰 배경이 섞여 옅은 색이 화이트로, 검정·차콜이 네이비로 잡혔습니다. 실패하면 예전 방식으로.
+   */
   async function dominantColor(blob) {
+    try {
+      const bmp = await loadBitmap(blob);
+      const scale = Math.min(1, 200 / Math.max(bmp.width, bmp.height));
+      const canvas = makeCanvas(Math.max(1, Math.round(bmp.width * scale)), Math.max(1, Math.round(bmp.height * scale)));
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+      const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      const hex = WS.core.visual && WS.core.visual.garmentColor ? WS.core.visual.garmentColor(data, canvas.width, canvas.height) : null;
+      if (hex) return hex;
+    } catch (e) { /* 아래 예전 방식으로 */ }
+    return averageColor(blob);
+  }
+
+  /** 예전 방식: 가운데 60%만 64px 로 줄여 평균 (파이썬 extract_dominant_color 와 같은 방식) */
+  async function averageColor(blob) {
     try {
       const bmp = await loadBitmap(blob);
       const sx = bmp.width * 0.2, sy = bmp.height * 0.2, sw = bmp.width * 0.6, sh = bmp.height * 0.6;

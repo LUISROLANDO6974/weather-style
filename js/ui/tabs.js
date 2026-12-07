@@ -263,6 +263,34 @@
     ]);
   }
 
+  /** 색 직접 고치기 (v4.9) — 고친 색은 '🎨 색 다시 잡기'에서도 그대로 둡니다 */
+  const COLOR_KEYS = ["black", "gray", "white", "navy", "blue", "light blue", "beige", "brown", "khaki", "olive", "green", "red", "pink", "orange", "yellow", "purple"];
+  function colorSelect(item) {
+    const cur = WS.core.shopping.colorKey(item);
+    return select(COLOR_KEYS, COLOR_KEYS.includes(cur) ? cur : "gray", async (v) => {
+      item.color = C.SWATCH_HEX[C.COLOR_NAME_KO[v]] || item.color;
+      item.color_manual = true;
+      try { await store().save(); toast(`색을 ${C.COLOR_NAME_KO[v]}(으)로 고쳤어요 ✅`); } catch (e) { toast(`저장 실패: ${errText(e)}`); }
+      app().refresh();
+    }, { label: `색${item.color_manual ? " (직접 고침)" : ""}`, format: (k) => C.COLOR_NAME_KO[k] });
+  }
+
+  /** 🎨 옷장 전체 색 다시 잡기 버튼 */
+  function recolorBar() {
+    const bar = progress();
+    const out = h("div", {});
+    const btn = button("🎨 사진에서 색 다시 잡기", async () => {
+      btn.disabled = true;
+      out.replaceChildren(bar);
+      try {
+        const r = await store().recolorAll((ratio, text) => bar.set(ratio, text));
+        toast(`🎨 색 이름이 바뀐 옷 ${r.changed}벌 · 그대로 ${r.same}벌${r.kept ? ` · 직접 고친 옷 ${r.kept}벌은 그대로` : ""}`);
+      } catch (e) { toast(`색 다시 잡기 실패: ${errText(e)}`); }
+      app().refresh();
+    }, { small: true });
+    return h("div", { class: "row" }, btn, caption("색이 이상하게 잡혔으면 눌러 보세요. 틀린 옷은 눌러서 '색'을 직접 고르면 돼요."), out);
+  }
+
   function itemCard(item) {
     const shoe = W().isShoeType(item.type);
     const onEdit = async (field, value) => {
@@ -279,6 +307,7 @@
       select(TYPE_KEYS, TYPE_KEYS.includes(item.type) ? item.type : TYPE_KEYS[0], (v) => onEdit("type", v), { label: "종류" }),
       select(THICK_KEYS, THICK_KEYS.includes(item.thickness) ? item.thickness : "중간", (v) => onEdit("thickness", v),
         { label: shoe ? "계절감" : "두께", format: (k) => W().thicknessOptionText(k, shoe) }),
+      colorSelect(item),
       caption(`🤖 AI 신뢰도 · 종류 ${pct(item.type_score)}, 두께 ${pct(item.thickness_score)}`),
       item.purchase_note ? caption(`🛍️ ${item.purchase_note}`) : null,
       checkbox("🚫 추천에서 빼기 (안 입는 옷)", WS.services.prefs.isSkipped(item.id), async (v) => {
@@ -354,7 +383,7 @@
     const search = h("input", { type: "search", class: "ward-search", placeholder: "검색: 네이비, 패딩, 두꺼움, 무신사 …", value: filter.q, "aria-label": "옷 검색",
       oninput: (e) => { filter.q = ui.wardrobeQuery = e.target.value; apply(); } });
     const unsure = items.filter((it) => (it.type_score || 1) < 0.35).length;
-    out.push(h("div", { class: "ward-tools" }, chipRow, h("div", { class: "row" }, search, count)),
+    out.push(recolorBar(), h("div", { class: "ward-tools" }, chipRow, h("div", { class: "row" }, search, count)),
       unsure ? caption(`❓ 표시 ${unsure}벌은 AI가 종류를 자신 없어 했어요 — 눌러서 맞는지 확인해 주세요.`) : null);
     if (editing) {
       out.push(h("div", { class: "ward-editor" },

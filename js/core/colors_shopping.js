@@ -12,14 +12,6 @@
   // 색 (core/colors.py)
   // -------------------------------------------------------------------
   const DEFAULT_COLOR = "#9aa0a6";
-  const COLOR_ANCHORS = {
-    "black": [20, 20, 20], "white": [240, 240, 240], "gray": [128, 128, 128],
-    "navy": [30, 40, 80], "blue": [50, 90, 200], "light blue": [120, 170, 220],
-    "red": [200, 50, 50], "pink": [230, 150, 175], "orange": [230, 140, 50],
-    "yellow": [225, 205, 70], "green": [70, 150, 80], "olive": [110, 110, 60],
-    "beige": [215, 195, 160], "brown": [120, 85, 55], "khaki": [150, 140, 100],
-    "purple": [130, 80, 160],
-  };
 
   /**
    * 픽셀 목록 → 대표색 hex. 흰 배경·검은 배경으로 보이는 픽셀은 가능하면 뺍니다.
@@ -35,17 +27,70 @@
     return "#" + avg.map((v) => v.toString(16).padStart(2, "0")).join("");
   }
 
-  /** '#rrggbb' → 가장 가까운 기본색 이름(영어) */
+  /** sRGB → CIELAB (D65) — 사람 눈에 가까운 밝기(L)·채도(C)·색상각(H)으로 색 이름을 정하기 위함 */
+  function rgbToLab([r, g, b]) {
+    const lin = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+    const R = lin(r), G = lin(g), B = lin(b);
+    const X = (0.4124 * R + 0.3576 * G + 0.1805 * B) / 0.95047;
+    const Y = 0.2126 * R + 0.7152 * G + 0.0722 * B;
+    const Z = (0.0193 * R + 0.1192 * G + 0.9505 * B) / 1.08883;
+    const f = (t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+    const fx = f(X), fy = f(Y), fz = f(Z);
+    return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+  }
+
+  /**
+   * '#rrggbb' → 기본색 이름(영어).
+   * 예전에는 RGB 거리로 가장 가까운 색을 골라서 차콜·검정이 '네이비'로, 옅은 민트·핑크가 '화이트'로 잡혔습니다.
+   * 이제는 CIELAB 의 밝기(L)·채도(C)·색상각(H)으로 나눕니다.
+   *   1. 채도가 아주 낮으면 무채색 → 밝기로 블랙 / 그레이 / 화이트
+   *   2. 채도가 낮아도 노란 쪽(따뜻한 회색)이면 베이지·카키·브라운
+   *   3. 나머지는 색상각으로 색 계열을 정하고, 밝기로 네이비/블루/스카이블루 같은 진하기를 나눔
+   */
   function hexToColorName(hex) {
     const h = String(hex || "").replace("#", "");
     if (!/^[0-9a-fA-F]{6}/.test(h)) return "neutral";
-    const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
-    let best = "neutral", bestD = 1e9;
-    for (const [name, [cr, cg, cb]] of Object.entries(COLOR_ANCHORS)) {
-      const d = (r - cr) ** 2 + (g - cg) ** 2 + (b - cb) ** 2;
-      if (d < bestD) { bestD = d; best = name; }
+    const rgb = [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+    const [L, a, b] = rgbToLab(rgb);
+    const C = Math.hypot(a, b);
+    const H = (Math.atan2(b, a) * 180 / Math.PI + 360) % 360;
+    const warm = H >= 40 && H < 115;                       // 노랑~주황 쪽 (베이지·카키·브라운 계열)
+    // 0. 아주 어두운 색 — 색상각이 흔들리기 쉬워서 네이비·다크그린·브라운만 따로 봄 (나머지는 블랙)
+    if (L < 28) {
+      if (H >= 235 && H < 300 && C >= 6) return "navy";
+      if (H >= 140 && H < 235 && C >= 5) return "green";
+      if (warm && C >= 6) return H >= 90 ? "olive" : "brown";
+      if ((H >= 345 || H < 40) && C >= 12) return "red";
+      return "black";
     }
-    return best;
+    // 1. 무채색
+    if (C < 4 || (C < 7 && !warm)) return L > 80 ? "white" : "gray";
+    // 2. 채도 낮은 따뜻한 색
+    if (warm && C < 16) {
+      if (L > 80 && C < 7) return "white";                 // 아이보리에 가까운 흰색
+      if (L >= 62) return "beige";
+      if (L >= 40) return H >= 85 ? "khaki" : "brown";
+      return H >= 85 ? "olive" : "brown";
+    }
+    // 3. 색상각으로 계열
+    if (H >= 345 || H < 35) {                              // 빨강·분홍
+      if (L >= 62) return "pink";
+      return L < 42 && C < 40 ? "brown" : "red";
+    }
+    if (H < 75) {                                          // 주황·갈색·베이지
+      if (L >= 70) return C > 40 ? "orange" : "beige";
+      if (L >= 50 && C > 40) return "orange";
+      return L >= 55 ? "khaki" : "brown";
+    }
+    if (H < 105) {                                         // 노랑·카멜·카키·올리브
+      if (L >= 72) return C > 45 ? "yellow" : "beige";
+      if (H < 88 && L >= 55) return "beige";               // 카멜·탠
+      return L >= 45 ? "khaki" : "olive";
+    }
+    if (H < 140) return L >= 60 ? "green" : "olive";                               // 연두·올리브
+    if (H < 230) return "green";                                                   // 초록·민트·다크그린
+    if (H < 300) return L < 32 && C < 35 ? "navy" : L >= 56 ? "light blue" : "blue";        // 파랑
+    return L >= 65 ? "pink" : "purple";                                            // 보라·라벤더
   }
 
   const itemColor = (item) => (item ? item.color || null : null);

@@ -278,6 +278,30 @@
       return added;
     },
 
+    /**
+     * 🎨 색 다시 잡기 (v4.9) — 저장된 사진에서 대표색을 새 방식으로 다시 계산합니다.
+     * 직접 고친 색(color_manual)은 건드리지 않습니다.
+     * @returns {Promise<{changed:number, same:number, kept:number, noPhoto:number}>}
+     */
+    async recolorAll(onProgress) {
+      const r = { changed: 0, same: 0, kept: 0, noPhoto: 0 };
+      const name = (hex) => WS.core.shopping.colorKey({ color: hex });
+      for (let i = 0; i < this.items.length; i++) {
+        const item = this.items[i];
+        if (onProgress) onProgress(i / this.items.length, `🎨 색 다시 잡는 중 (${i + 1}/${this.items.length}): ${item.type}`);
+        if (item.color_manual) { r.kept++; continue; }
+        const blob = await this.backend.readImage(item);
+        if (!blob) { r.noPhoto++; continue; }
+        const hex = await images.dominantColor(blob);
+        if (name(hex) !== name(item.color)) r.changed++; else r.same++;
+        item.color = hex;
+      }
+      if (onProgress) onProgress(1, "완료");
+      await this.save();
+      this._notify();
+      return r;
+    },
+
     async deleteItems(idSet) {
       const remaining = [];
       for (const item of this.items) {

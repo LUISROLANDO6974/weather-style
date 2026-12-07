@@ -134,6 +134,77 @@
     return merged.sort((a, b) => b.weight - a.weight).map((c) => ({ hex: toHex(c.rgb), weight: Math.round(c.weight * 100) / 100 }));
   }
 
+  /**
+   * 옷 사진 한 장 → 옷의 대표색 hex (v4.9)
+   *   예전 방식(가운데 60% 픽셀 평균)은 흰 배경이 섞여 옅은 색이 '화이트'로, 여러 색이 섞여 탁한 색이 나왔습니다.
+   *   1. 단색 배경(쇼핑몰 사진)이면 removeBackground 로 배경을 지운 옷 픽셀만 씀
+   *   2. 아니면(모델·실내 사진) 가운데 부분에서 가장자리 배경색과 비슷한 픽셀을 뺌
+   *   3. 남은 픽셀을 k-평균으로 묶어 가장 넓은 색 덩어리를 대표색으로 (평균이 아니라서 색이 탁해지지 않음)
+   * @param {Uint8ClampedArray|number[]} data RGBA 픽셀
+   * @returns {string|null} '#rrggbb' (옷 픽셀을 못 찾으면 null)
+   */
+  // 명암만 다른 같은 계열 (흰 운동화의 흰 면 + 그늘진 회색 면, 청바지의 밝은 면 + 진한 면)
+  const COLOR_FAMILY = {
+    navy: "blue", blue: "blue", "light blue": "blue",
+    olive: "earth", khaki: "earth", beige: "warm", brown: "warm", red: "red", pink: "red", orange: "yellow", yellow: "yellow",
+  };
+  /** 무채색(흰·회색, 거의 회색인 베이지)은 밝기로만 나눔: 밝은 쪽 / 중간 회색 / 블랙 */
+  function familyOf(hex, name) {
+    const [r, g, b] = fromHex(hex);
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+    const nearNeutral = name === "white" || name === "gray" || (name === "beige" && mx - mn < 22);
+    if (nearNeutral) return (0.299 * r + 0.587 * g + 0.114 * b) >= 160 ? "light" : "mid";
+    return COLOR_FAMILY[name] || name;
+  }
+
+  function garmentColor(data, w, h, { maxSamples = 3000 } = {}) {
+    const n = w * h;
+    const step = Math.max(1, Math.floor(n / maxSamples));
+    const pixels = [];
+    const cut = removeBackground(data, w, h, { tol: 28 });
+    if (cut.ok) {
+      // 흰 배경의 흰 티처럼 옷이 배경과 같은 색이면 로고·주름만 남아 듬성듬성함 → 배경색이 곧 옷 색
+      const density = cut.fgRatio * n / Math.max(1, cut.bbox.w * cut.bbox.h);
+      if (density < 0.3) return toHex(estimateBackground(data, w, h, 28).color);
+      for (let i = 0; i < n; i += step) if (cut.alpha[i] === 255 && data[i * 4 + 3] >= 200) pixels.push([data[i * 4], data[i * 4 + 1], data[i * 4 + 2]]);
+    }
+    if (pixels.length < 30) {
+      const est = estimateBackground(data, w, h, 28);
+      const bg = est.uniformity >= 0.35 ? est.color : null;
+      // 모델 사진이면 옷은 대개 가운데 몸통에 있음 → 가운데 부분만
+      const x0 = Math.floor(w * 0.25), x1 = Math.ceil(w * 0.75), y0 = Math.floor(h * 0.2), y1 = Math.ceil(h * 0.75);
+      const cstep = Math.max(1, Math.floor(Math.sqrt(((x1 - x0) * (y1 - y0)) / maxSamples)));
+      const all = [], kept = [];
+      for (let y = y0; y < y1; y += cstep) for (let x = x0; x < x1; x += cstep) {
+        const i = (y * w + x) * 4;
+        if (data[i + 3] < 200) continue;
+        const p = [data[i], data[i + 1], data[i + 2]];
+        all.push(p);
+        if (bg && dist2(p, bg) <= 28 * 28) continue;
+        if (!bg && p[0] > 238 && p[1] > 238 && p[2] > 238) continue;
+        kept.push(p);
+      }
+      // 옷 색이 배경과 같으면(흰 배경의 흰 셔츠) 거의 다 빠지므로 그때는 가운데 전체를 씀
+      pixels.splice(0, pixels.length, ...(kept.length >= all.length * 0.25 ? kept : all));
+    }
+    if (!pixels.length) return null;
+    const pal = paletteFromPixels(pixels, 5);
+    if (!pal.length) return null;
+    // 같은 색 이름(그레이 밝은 쪽·어두운 쪽처럼 명암만 다른 덩어리)끼리 합쳐서 가장 넓은 색을 고름
+    //   → 패딩의 밝은 면·그늘진 면이 갈라져 목도리·가방 같은 작은 검은 부분에 지는 일을 막음
+    const nameOf = (WS.core.colors && WS.core.colors.hexToColorName) || ((hx) => hx);
+    const groups = new Map();
+    for (const c of pal) {
+      const key = familyOf(c.hex, nameOf(c.hex)), rgb = fromHex(c.hex);
+      const g = groups.get(key) || { weight: 0, sum: [0, 0, 0] };
+      g.weight += c.weight;
+      for (let k = 0; k < 3; k++) g.sum[k] += rgb[k] * c.weight;
+      groups.set(key, g);
+    }
+    const best = [...groups.values()].sort((a, b) => b.weight - a.weight)[0];
+    return toHex(best.sum.map((v) => v / best.weight));
+  }
+
   /** 옷마다의 대표색 목록 → 코디 팔레트 (겹치는 색은 한 번만, 최대 5색) */
   function outfitPalette(lists, max = 5) {
     const picks = [];
@@ -233,5 +304,5 @@
     return out;
   }
 
-  WS.core.visual = { toHex, fromHex, estimateBackground, removeBackground, paletteFromPixels, outfitPalette, hsl, isNeutral, harmony, weatherTheme, hourlySeries, KIND_OF_CODE };
+  WS.core.visual = { toHex, fromHex, estimateBackground, removeBackground, paletteFromPixels, garmentColor, outfitPalette, hsl, isNeutral, harmony, weatherTheme, hourlySeries, KIND_OF_CODE };
 })();
