@@ -205,11 +205,17 @@
       bar.set(0, "분석을 시작합니다...");
       report.replaceChildren(bar);
       const memo = (ui.purchaseNote || "").trim();
+      // 처음 저장할 때는 AI 모델을 받느라 시간이 걸림 → 진행 막대에 보여 줌 (미리 받기 버튼을 몰라도 되게)
+      const clip = WS.services.clip;
+      const offClip = ui.autoClassify && clip.state.status !== "ready" ? clip.onChange(() => {
+        if (clip.state.status === "loading") bar.set(clip.state.progress || 0, `🤖 처음 한 번만 AI 모델을 받는 중이에요 (1~2분)… ${clip.state.progressText || ""}`);
+      }) : null;
       const r = await store().registerUploads(files, {
         mode: ui.autoClassify ? "auto" : "manual", manualType: ui.manualType, manualThickness: ui.manualThickness,
         clipDevice: app().settings.clip_device, onProgress: (ratio, text) => bar.set(ratio, text),
         extra: memo ? { purchase_note: memo } : null,
       });
+      if (offClip) offClip();
       let driveReport = null;
       const added = r.results.filter(([status]) => status === "ok").map(([, , item]) => item);
       if (toDrive && added.length) {
@@ -230,13 +236,16 @@
       app().refresh();
     }
 
+    // v4.9: 사진 넣는 상자와 저장 버튼만 먼저. AI 모델·직접 고르기는 '분류 옵션'에 접어 둠
     return h("section", { class: "section" },
-      h("h3", {}, "📸 산 옷 사진 저장하기"),
-      h("p", {}, "온라인에서 산 옷의 사진을 넣고 저장하면, CLIP 모델이 옷 종류와 두께를 추정해 옷장에 넣습니다."),
-      caption("자동분류가 틀릴 수 있으므로, 저장 후 아래에서 종류와 두께를 직접 수정할 수 있습니다."),
-      clipStatusBox(),
-      checkbox("CLIP 자동 옷 분류 사용", ui.autoClassify, (v) => { ui.autoClassify = v; drawManual(); }, { help: "끄면 옷 종류·두께를 직접 골라 등록합니다." }),
-      manual, drop, thumbs, h("div", { class: "row" }, fileInfo, clearBtn), note, driveHint, runBtn, report, ui.lastReport || null);
+      h("h3", {}, "📸 옷 넣기"),
+      caption("사진을 넣고 저장하면 AI가 종류·두께·색을 알아서 채워요. 틀리면 아래 옷을 눌러 고치면 돼요."),
+      drop, thumbs, h("div", { class: "row" }, fileInfo, clearBtn), note, driveHint, runBtn, report, ui.lastReport || null,
+      h("details", { class: "details", open: !ui.autoClassify }, h("summary", {}, "⚙️ 분류 옵션 (AI 모델 · 직접 고르기)"),
+        h("div", { class: "details-body" },
+          clipStatusBox(),
+          checkbox("AI(CLIP) 자동 옷 분류 사용", ui.autoClassify, (v) => { ui.autoClassify = v; drawManual(); }, { help: "끄면 옷 종류·두께를 직접 골라 등록합니다." }),
+          manual)));
   }
 
   function backupSection() {
@@ -397,10 +406,10 @@
   }
 
   T.wardrobe = async (root) => {
-    const n = store().items.length;
-    const jump = n ? h("div", { class: "row ward-jump" },
-      h("a", { href: "#my-clothes", class: "btn btn-secondary btn-sm", onclick: (e) => { e.preventDefault(); document.getElementById("my-clothes").scrollIntoView({ behavior: "smooth" }); } }, `📦 내 옷 ${n}벌 보기·고치기 ↓`)) : null;
-    render(root, jump, uploadSection(), WS.ui.splitSection(), views.driveWardrobeSection(), backupSection(), ...wardrobeList());
+    // v4.9: 옷 넣기 → 내 옷 목록 → (접힌) 다른 방법·백업 순서. 내 옷을 보려고 한참 내려가지 않게
+    const more = h("details", { class: "more-ways" }, h("summary", {}, "➕ 다른 방법 · 백업 (전신 사진으로 여러 벌, 구글 드라이브, 백업 파일)"),
+      h("div", { class: "details-body" }, WS.ui.splitSection(), views.driveWardrobeSection(), backupSection()));
+    render(root, uploadSection(), ...wardrobeList(), more);
   };
 
   // ===================================================================
@@ -420,7 +429,7 @@
     } else {
       out.push(caption("로컬 AI(Ollama)로만 분석합니다 — 옷 사진이 이 PC 밖으로 나가지 않습니다."));
     }
-    if (!items.length) { out.push(h("p", {}, "분석할 옷 사진이 없습니다. '👕 내 옷장 관리' 탭에서 먼저 옷을 등록하세요.")); return out; }
+    if (!items.length) { out.push(h("p", {}, "분석할 옷 사진이 없습니다. '👕 내 옷장' 탭에서 먼저 옷을 등록하세요.")); return out; }
 
     ui.vlmPick = ui.vlmPick || new Set(items.filter((it) => !it.vlm).map((it) => it.id));
     const picks = h("div", { class: "pick-list" }, items.map((it) => checkbox(`${it.vlm ? "✅" : "▫️"} ${it.type} · ${it.filename || it.id}`,

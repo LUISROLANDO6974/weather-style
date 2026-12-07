@@ -169,7 +169,7 @@
     const out = [];
     const list = items || [];
     const unsure = list.filter((it) => it.type_score !== undefined && it.type_score !== 1 && Number(it.type_score) < 0.45);
-    if (unsure.length) out.push({ level: "info", ids: unsure.map((x) => x.id), text: `AI가 종류를 자신 없게 고른 옷이 ${unsure.length}벌 있어요 (신뢰도 45% 미만). '👕 내 옷장 관리'에서 종류를 확인해 주세요.` });
+    if (unsure.length) out.push({ level: "info", ids: unsure.map((x) => x.id), text: `AI가 종류를 자신 없게 고른 옷이 ${unsure.length}벌 있어요 (신뢰도 45% 미만). '👕 내 옷장'에서 종류를 확인해 주세요.` });
     const inv = inventory(list);
     for (const t of inv.byType) {
       if (t.count >= 5) {

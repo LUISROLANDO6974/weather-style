@@ -5,7 +5,7 @@
  *   - 날씨·AI·글꼴 등 다른 주소는 건드리지 않음 (날씨가 안 되면 앱이 평년 기온으로 대신함)
  *   - 옷 사진·옷장 자료는 여기가 아니라 브라우저 저장소(IndexedDB)에 있음
  * ===================================================================== */
-const CACHE = "ws-shell-v2";
+const CACHE = "ws-shell-v3";
 const SHELL = ["./", "./index.html", "./css/style.css", "./manifest.webmanifest", "./icons/icon-192.png"];
 
 self.addEventListener("install", (e) => {

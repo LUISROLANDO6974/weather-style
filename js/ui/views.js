@@ -192,7 +192,7 @@
   });
 
   const openSettings = () => {
-    app().ui.sidebarOpen = true;
+    app().ui.sidebarOpen = true; app().ui.regionOpen = true;
     app().refresh().then(() => { const el = document.getElementById("sel-sido") || document.querySelector(".sidebar-details"); if (el) el.scrollIntoView({ block: "center", behavior: "smooth" }); });
   };
 
@@ -242,8 +242,10 @@
         h("li", {}, h("b", {}, "옷 넣기 "), caption("쇼핑몰 상품 사진이나 직접 찍은 사진을 넣으면 AI가 종류·두께·색을 알아서 채워요."),
           h("div", { class: "row" },
             button("📷 내 옷 사진 넣기", () => app().selectTab("wardrobe"), { kind: "primary", small: true }),
+            store().folderSupported() && store().mode !== "folder" && !store().pendingFolder
+              ? button("📁 쓰던 옷장 폴더 열기", () => WS.ui.connectFolder(), { small: true }) : null,
             button("🧪 샘플 옷장으로 먼저 둘러보기", () => views.addSample(), { small: true }),
-            importButton())),
+            importButton("📂 백업 파일 불러오기"))),
         h("li", {}, h("b", {}, "매일 "), caption("아침엔 '🌤️ 오늘 코디'만 열면 돼요. 저녁에 '오늘 하루 어땠나요?'를 한 번 누르면 내가 추위를 타는지 더위를 타는지 배워서 다음 추천이 맞춰져요."))),
       views.installButton());
   };

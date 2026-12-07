@@ -103,6 +103,63 @@
   const folderSupported = () => typeof globalThis.showDirectoryPicker === "function";
 
   // ===================================================================
+  // 고른 폴더 바로잡기 (v4.9) — 어떤 폴더를 골라야 할지 몰라도 되도록
+  //   ① 옷장 폴더(wardrobe.json 있음)를 골랐으면 그대로
+  //   ② 사진 폴더(wardrobe_images)를 골랐으면 → 한 칸 위를 고르라고 알려 줌 (브라우저 보안상 위 폴더는 못 엶)
+  //   ③ 더 바깥 폴더(내 드라이브·USB 전체)를 골랐으면 → 안쪽 두 단계까지 찾아서 옷장 폴더로 연결
+  //   ④ 옷장이 없고 다른 파일이 많으면 → 안에 앱 전용 폴더를 만들어 거기에 저장 (드라이브 맨 위가 지저분해지지 않게)
+  // ===================================================================
+  const APP_FOLDER = "옷장앱";
+  const OUR_FILES = () => new Set([cfg.WARDROBE_JSON, cfg.WARDROBE_DIR, cfg.SETTINGS_JSON, cfg.TRENDS_JSON, cfg.REVIEWS_JSON, "style_prefs.json"]);
+
+  async function hasFile(dir, name) {
+    try { await dir.getFileHandle(name); return true; } catch (e) { return false; }
+  }
+
+  async function findWardrobes(root, maxDepth = 2, maxDirs = 300) {
+    const found = [];
+    let scanned = 0;
+    async function walk(dir, depth, path) {
+      for await (const [name, handle] of dir.entries()) {
+        if (found.length >= 5 || scanned >= maxDirs) return;
+        if (handle.kind !== "directory" || name.startsWith(".") || name.startsWith("$") || name === cfg.WARDROBE_DIR) continue;
+        scanned++;
+        if (await hasFile(handle, cfg.WARDROBE_JSON)) {
+          let time = 0;
+          try { time = (await (await handle.getFileHandle(cfg.WARDROBE_JSON)).getFile()).lastModified; } catch (e) { /* 모름 */ }
+          found.push({ dir: handle, path: path + name, time });
+        } else if (depth < maxDepth) {
+          await walk(handle, depth + 1, `${path}${name}/`);
+        }
+      }
+    }
+    try { await walk(root, 1, ""); } catch (e) { /* 읽을 수 없는 폴더는 건너뜀 */ }
+    return found.sort((a, b) => b.time - a.time);
+  }
+
+  async function resolveFolder(picked) {
+    if (picked.name === cfg.WARDROBE_DIR) {
+      const err = new Error(`'${cfg.WARDROBE_DIR}'는 옷 사진만 모아 두는 안쪽 폴더예요. 한 칸 위 폴더(wardrobe.json 이 있는 폴더)를 골라 주세요.`);
+      err.friendly = true;
+      throw err;
+    }
+    if (await hasFile(picked, cfg.WARDROBE_JSON)) return { dir: picked, note: `📁 '${picked.name}' 폴더의 옷장에 연결했어요.` };
+    const found = await findWardrobes(picked);
+    if (found.length) {
+      const more = found.length > 1 ? ` (옷장 폴더 ${found.length}개 중 가장 최근에 쓴 것)` : "";
+      return { dir: found[0].dir, note: `📁 '${picked.name}' 안의 '${found[0].path}' 폴더에서 옷장을 찾아 연결했어요${more}.` };
+    }
+    const ours = OUR_FILES();
+    let others = 0;
+    for await (const [name] of picked.entries()) { if (!ours.has(name) && !name.startsWith(".")) others++; if (others > 3) break; }
+    if (others > 3) {
+      const sub = await picked.getDirectoryHandle(APP_FOLDER, { create: true });
+      return { dir: sub, note: `📁 '${picked.name}'에는 다른 파일이 많아서, 안에 '${APP_FOLDER}' 폴더를 만들어 새 옷장을 저장해요.` };
+    }
+    return { dir: picked, note: `📁 '${picked.name}' 폴더에 새 옷장을 만들어요.` };
+  }
+
+  // ===================================================================
   // 옷장 — 화면은 이 객체만 씁니다.
   // ===================================================================
   const listeners = new Set();
@@ -154,11 +211,16 @@
       await this.reload();
     },
 
-    /** 폴더 고르기 → 그 폴더에 저장 (USB 의 앱 폴더를 고르면 됩니다) */
+    /**
+     * 폴더 고르기 → 그 폴더에 저장 (v4.9: 잘못 고른 폴더를 알아서 바로잡음)
+     * @returns {Promise<string>} 화면에 보여 줄 안내 (어느 폴더에 연결했는지)
+     */
     async connectFolder() {
       if (!folderSupported()) throw new Error("이 브라우저는 폴더 연결을 지원하지 않습니다. 크롬이나 엣지를 쓰세요.");
-      const handle = await globalThis.showDirectoryPicker({ id: "weather-style", mode: "readwrite" });
-      await this._useFolder(handle);
+      const picked = await globalThis.showDirectoryPicker({ id: "weather-style", mode: "readwrite" });
+      const r = await resolveFolder(picked);
+      await this._useFolder(r.dir);
+      return r.note;
     },
 
     /** 브라우저를 다시 켜면 폴더 사용 허락을 한 번 더 받아야 합니다. (버튼 클릭으로만 가능) */
@@ -352,6 +414,7 @@
     },
   };
 
+  store._resolveFolder = resolveFolder;   // 테스트용
   WS.services.wardrobe = store;
   WS.services.backends = { BrowserBackend, FolderBackend, basename };
 })();

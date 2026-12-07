@@ -112,7 +112,7 @@
       if (it) wrap.append(piece(role, it, pal.update));
       else if (role !== "겉옷") wrap.append(h("div", { class: `piece piece-${AREA[role]} piece-empty` }, h("p", {}, `옷장에 맞는 ${role}이 없어요`)));
     }
-    const note = !outfit["겉옷"] && needOuter ? alert("warn", "겉옷이 필요한 날인데 옷장에 맞는 겉옷이 없어요. '👕 내 옷장 관리'에서 겉옷을 등록해 보세요.") : null;
+    const note = !outfit["겉옷"] && needOuter ? alert("warn", "겉옷이 필요한 날인데 옷장에 맞는 겉옷이 없어요. '👕 내 옷장'에서 겉옷을 등록해 보세요.") : null;
     return h("div", { class: "look-left" }, wrap, pal.el, note);
   }
 
@@ -299,7 +299,7 @@
 
     const body = anything
       ? h("div", { class: "look-grid" }, board(outfit, rec.needOuter), right)
-      : alert("info", "오늘 날씨에 맞출 옷이 옷장에 없어요. '👕 내 옷장 관리'에서 옷을 더 등록해 보세요.");
+      : alert("info", "오늘 날씨에 맞출 옷이 옷장에 없어요. '👕 내 옷장'에서 옷을 더 등록해 보세요.");
 
     const dressAlt = dress && rec.method === "clo" && rec.dressOption ? details(`👗 원피스로 입는다면 — 하루 평균 '딱 좋을' 확률 ${pct(rec.dressOption.comfort)}`, [
       views.itemImage(dress, `${dress.type} · ${dress.thickness} · ${c2(K().cloOf(dress))} clo`, "md"),

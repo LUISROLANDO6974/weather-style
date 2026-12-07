@@ -598,3 +598,17 @@ input[type="range"] { width: 100%; }
 .piece .swatch-img { width: 78%; height: 82%; aspect-ratio: auto; border-radius: 14px; border: 1px solid rgba(29, 36, 40, 0.12); box-shadow: 0 8px 18px rgba(29, 36, 40, 0.14); }
 .piece .swatch-emoji { font-size: 2rem; }
 .piece .swatch-name { font-size: 0.8rem; }
+
+/* v4.9 — 처음 화면 단순하게: 탭 3개 + 더 보기, 설정 접기, 옷장 탭 */
+.tab-more-btn { margin-left: auto; color: var(--muted, #666); }
+.tab-nav-more { position: static; padding-top: 0.25rem; border-bottom: 1px dashed var(--line); }
+.tab-nav-more .tab-btn { font-size: 0.9rem; }
+.storage-now { margin: 0.2rem 0 0.5rem; }
+.region-details, .advanced-details { margin: 0.6rem 0; }
+.region-details > summary, .advanced-details > summary { cursor: pointer; font-weight: 600; padding: 0.35rem 0; }
+.region-details[open] > summary { margin-bottom: 0.4rem; }
+.advanced-body { padding-top: 0.4rem; }
+.folder-banner { background: #e8f3ff; border-color: #9cc4ef; }
+.more-ways { margin-top: 1.2rem; }
+.more-ways > summary { cursor: pointer; font-weight: 600; padding: 0.5rem 0; }
+.tab-nav-more[hidden] { display: none; }

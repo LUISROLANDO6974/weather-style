@@ -2,22 +2,24 @@
  * app.js — 앱 실행 진입점 (파이썬 버전 weather_style_app_clip.py)
  *
  * 이 파일은 '전체 흐름'만 담당합니다.
- *   저장 위치 확인(USB 폴더/브라우저) → 설정·트렌드 자료·착용 기록·취향 불러오기 → 사이드바 + 탭 7개 그리기
+ *   저장 위치 확인(USB 폴더/브라우저) → 설정·트렌드 자료·착용 기록·취향 불러오기 → 사이드바 + 탭(기본 3개 + 더 보기 4개) 그리기
  * ===================================================================== */
 (function () {
   "use strict";
   const WS = (globalThis.WS = globalThis.WS || {});
   const { h, alert, errText } = WS.ui;
 
+  // v4.9: 매일 쓰는 탭 3개만 위에, 나머지는 '더 보기' 안에
   const TAB_DEFS = [
-    { key: "today", label: "🌤️ 오늘 코디" },
-    { key: "chat", label: "💬 나만의 스타일리스트" },
-    { key: "style", label: "🪞 스타일 진단" },
-    { key: "forecast", label: "📆 예보와 다음 주 코디" },
-    { key: "wardrobe", label: "👕 내 옷장 관리" },
+    { key: "today", label: "🌤️ 오늘 코디", main: true },
+    { key: "chat", label: "💬 스타일리스트", main: true },
+    { key: "wardrobe", label: "👕 내 옷장", main: true },
     { key: "review", label: "📝 착용 기록" },
+    { key: "forecast", label: "📆 예보와 다음 주 코디" },
+    { key: "style", label: "🪞 스타일 진단" },
     { key: "ai", label: "🧠 AI 설정·트렌드" },
   ];
+  const isMain = (key) => TAB_DEFS.some((t) => t.key === key && t.main);
 
   const app = (WS.app = {
     settings: null,
@@ -31,6 +33,14 @@
       const id = ++this._renderId;
       WS.ui.renderSidebar(document.getElementById("sidebar"));
       document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === this.ui.activeTab));
+      const more = document.getElementById("tab-more");
+      if (more) {
+        const open = this.ui.moreOpen || !isMain(this.ui.activeTab);
+        more.hidden = !open;
+        const tg = document.getElementById("tab-more-toggle");
+        tg.textContent = open ? "⋯ 접기" : "⋯ 더 보기";
+        tg.classList.toggle("active", !isMain(this.ui.activeTab));
+      }
       const panel = document.getElementById("panel");
       const scrollY = window.scrollY;
       const tmp = h("div", {});
@@ -42,7 +52,8 @@
       }
       if (id !== this._renderId) return;          // 더 최근에 시작한 그리기가 있으면 버림
       const banner = ["today", "chat", "style", "wardrobe", "forecast"].includes(this.ui.activeTab) && WS.ui.views.sampleBanner ? WS.ui.views.sampleBanner() : null;
-      panel.replaceChildren(...(banner ? [banner] : []), ...tmp.childNodes);
+      const folder = WS.ui.folderBanner ? WS.ui.folderBanner() : null;
+      panel.replaceChildren(...[folder, banner].filter(Boolean), ...tmp.childNodes);
       window.scrollTo(0, scrollY);
     },
 
@@ -61,11 +72,14 @@
 
     selectTab(key) {
       this.ui.activeTab = key;
+      if (isMain(key)) this.ui.moreOpen = false;   // 기본 탭으로 돌아오면 '더 보기'는 다시 접음
       WS.services.local.set("ws_active_tab", key);
       if (!this.settings) return;                 // 아직 설정을 읽는 중 — 다 읽으면 이 탭으로 그려짐
       this.refresh();
     },
   });
+
+  const tabButton = (t) => h("button", { class: "tab-btn", type: "button", "data-tab": t.key, onclick: () => app.selectTab(t.key) }, t.label);
 
   function renderShell() {
     const cfg = WS.config;
@@ -77,9 +91,11 @@
       h("div", { class: "layout" },
         h("aside", { id: "sidebar", class: "sidebar" }),
         h("main", { class: "main" },
-          h("nav", { class: "tab-nav" }, TAB_DEFS.map((t) => h("button", {
-            class: "tab-btn", type: "button", "data-tab": t.key, onclick: () => app.selectTab(t.key),
-          }, t.label))),
+          h("nav", { class: "tab-nav" },
+            TAB_DEFS.filter((t) => t.main).map(tabButton),
+            h("button", { class: "tab-btn tab-more-btn", type: "button", id: "tab-more-toggle",
+              onclick: () => { app.ui.moreOpen = !(app.ui.moreOpen || !isMain(app.ui.activeTab)); if (!app.ui.moreOpen && !isMain(app.ui.activeTab)) app.selectTab("today"); else app.refresh(); } }, "⋯ 더 보기")),
+          h("nav", { class: "tab-nav tab-nav-more", id: "tab-more", hidden: true }, TAB_DEFS.filter((t) => !t.main).map(tabButton)),
           h("div", { id: "panel", class: "panel" }))));
   }
 
